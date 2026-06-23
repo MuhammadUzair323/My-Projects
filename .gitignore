@@ -1,0 +1,6 @@
+# Ignore build distributions
+**/dist/
+*.exe
+
+# Ignore heavy ONNX model voices if you don't want to use Git LFS
+*.onnx
