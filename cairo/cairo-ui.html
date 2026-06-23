@@ -1,0 +1,1141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cairo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0A0A0A;
+    --bg-deep:#050505;
+    --bg-taun:#0A0A08;
+    --gold:#C8A84E;
+    --gold-taun:#D4A843;
+    --gold-glow:rgba(200,168,78,0.15);
+    --teal:#1A3A4A;
+    --blue-lockdown:rgba(144,202,249,0.15);
+    --text-primary:#E8E0D0;
+    --text-secondary:#8A8278;
+    --curve:cubic-bezier(0.16,1,0.3,1);
+    --font-display:'Space Grotesk',system-ui,sans-serif;
+    --font-mono:'JetBrains Mono',monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;width:100%;height:100%;background:var(--bg);overflow:hidden;}
+  #cairo-root{
+    position:fixed;inset:0;width:100%;height:100%;
+    background:var(--bg);
+    overflow:hidden;
+    font-family:var(--font-display);
+    color:var(--text-primary);
+    pointer-events:none;
+  }
+  #cairo-root *{pointer-events:auto;}
+
+  /* ---------- ORB ---------- */
+  #cairo-orb-wrap{
+    position:absolute;
+    top:50%;left:50%;
+    transform:translate(-50%,-50%) scale(1);
+    transition:top .6s var(--curve), left .6s var(--curve), transform .6s var(--curve);
+    width:280px;height:280px;
+    pointer-events:none;
+    z-index:50;
+  }
+  #cairo-orb-wrap.corner-tl{ top:24px; left:24px; transform:translate(0,0) scale(.4); }
+  #cairo-orb-wrap.corner-tr{ top:24px; left:calc(100% - 24px); transform:translate(-100%,0) scale(.4); }
+  #cairo-orb-canvas{width:100%;height:100%;display:block;}
+
+  /* ---------- AMBIENT PULSE (Layer 2) ---------- */
+  #cairo-ambient-pulse{
+    position:absolute;
+    bottom:40px;right:40px;
+    width:8px;height:8px;
+    border-radius:50%;
+    background:var(--gold);
+    opacity:0;
+    box-shadow:0 0 6px 2px var(--gold-glow);
+    transition:opacity .4s var(--curve);
+    z-index:40;
+    pointer-events:none;
+  }
+  #cairo-ambient-pulse.visible{ animation:ambient-breathe 4s ease-in-out infinite; }
+  #cairo-ambient-pulse.night{ animation-duration:6s; }
+  @keyframes ambient-breathe{
+    0%,100%{ opacity:.2; box-shadow:0 0 4px 1px var(--gold-glow); }
+    50%{ opacity:.5; box-shadow:0 0 8px 3px var(--gold-glow); }
+  }
+
+  /* ---------- PANEL LAYER ---------- */
+  #cairo-panel-layer{
+    position:absolute; inset:0;
+    z-index:30;
+    pointer-events:none;
+  }
+  .cairo-panel{
+    position:absolute;
+    background:var(--bg-deep);
+    border:1px solid rgba(200,168,78,0.18);
+    border-radius:6px;
+    padding:18px 20px;
+    box-shadow:0 12px 40px rgba(0,0,0,0.55);
+    pointer-events:auto;
+    opacity:0;
+    will-change:transform,opacity;
+  }
+  .cairo-panel.enter{ transition:opacity .5s var(--curve), transform .5s var(--curve); }
+  .cairo-panel.exit{ transition:opacity .35s var(--curve), transform .35s var(--curve); opacity:0 !important; }
+
+  .panel-eyebrow{ font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); opacity:.75; font-family:var(--font-mono); margin-bottom:6px; }
+  .panel-title{ font-size:18px; font-weight:600; color:var(--text-primary); margin:0 0 4px; }
+  .panel-sub{ font-size:13px; color:var(--text-secondary); line-height:1.5; }
+  .panel-close{
+    position:absolute; top:10px; right:10px; width:24px;height:24px;
+    border:none;background:transparent;color:var(--text-secondary);
+    cursor:pointer; font-size:14px; line-height:1; border-radius:4px;
+  }
+  .panel-close:hover{ color:var(--gold); background:rgba(200,168,78,0.08); }
+
+  .slot-right{ top:80px; right:24px; width:340px; max-width:480px; }
+  .slot-left{ top:80px; left:24px; width:340px; max-width:480px; }
+  .slot-center{ top:50%; left:50%; transform:translate(-50%,-50%); width:min(80vw,720px); }
+  .slot-top{ top:24px; right:24px; width:280px; }
+  .slot-bottom{ bottom:24px; left:50%; transform:translateX(-50%); width:min(90vw,420px); }
+  .slot-fullscreen{ inset:0; border:none; border-radius:0; background:rgba(5,5,5,0.92); display:flex; align-items:center; justify-content:center; flex-direction:column; }
+
+  .cairo-panel[data-slot="right"].enter-from{ transform:translateX(40px); }
+  .cairo-panel[data-slot="left"].enter-from{ transform:translateX(-40px); }
+  .cairo-panel[data-slot="center"].enter-from{ transform:translate(-50%,calc(-50% + 30px)); }
+  .cairo-panel[data-slot="top"].enter-from{ transform:translateY(-20px) scale(.96); }
+  .cairo-panel[data-slot="bottom"].enter-from{ transform:translate(-50%,30px); }
+
+  /* ---------- NEWS ---------- */
+  .panel-news{ border-left:2px solid var(--gold); }
+  .news-card{ padding:10px 0; border-bottom:1px solid rgba(200,168,78,0.08); }
+  .news-card:last-child{ border-bottom:none; }
+  .news-source{ font-size:10px; text-transform:uppercase; letter-spacing:.1em; color:var(--gold); opacity:.7; font-family:var(--font-mono); }
+  .news-headline{ font-size:16px; color:var(--text-primary); margin:4px 0; font-weight:500; }
+  .news-summary{ font-size:13px; color:var(--text-secondary); line-height:1.5; }
+  .news-time{ text-align:right; font-size:10px; color:var(--gold); opacity:.6; font-family:var(--font-mono); margin-top:4px; }
+
+  /* ---------- MAP ---------- */
+  .panel-map{ padding:0; overflow:hidden; }
+  .map-canvas-wrap{ width:100%; aspect-ratio:16/10; position:relative; background:radial-gradient(circle at 50% 50%, #0d0d0d, #050505); }
+  .map-canvas-wrap iframe{ width:100%; height:100%; border:0; filter:saturate(.72) contrast(1.05) brightness(.78); }
+  .map-chip-row{ display:flex; gap:10px; padding:12px 16px; flex-wrap:wrap; }
+  .map-chip{ font-family:var(--font-mono); font-size:11px; color:var(--gold); background:rgba(200,168,78,0.06); border:1px solid rgba(200,168,78,0.15); padding:4px 10px; border-radius:3px; }
+  .map-region-label{ position:absolute; bottom:10px; left:14px; font-size:13px; color:var(--text-primary); font-family:var(--font-mono); letter-spacing:.04em; }
+
+  /* ---------- SCHEDULE ---------- */
+  .schedule-row{ display:flex; gap:12px; padding:8px 0; position:relative; }
+  .schedule-time{ font-family:var(--font-mono); font-size:11px; color:var(--text-secondary); width:56px; flex-shrink:0; padding-top:2px; }
+  .schedule-block{ flex:1; background:rgba(200,168,78,0.08); border-radius:4px; padding:8px 10px; border-left:3px solid transparent; }
+  .schedule-block.critical{ border-left-color:var(--gold); }
+  .schedule-block.important{ border-left-color:rgba(200,168,78,0.6); }
+  .schedule-event-title{ font-size:14px; color:var(--text-primary); }
+  .schedule-event-detail{ font-size:12px; color:var(--text-secondary); margin-top:2px; }
+
+  /* ---------- WEATHER ---------- */
+  .panel-weather{ width:280px !important; }
+  .weather-temp{ font-size:48px; font-weight:600; color:var(--text-primary); line-height:1; }
+  .weather-cond{ font-size:14px; color:var(--text-secondary); margin-top:4px; }
+  .weather-location{ position:absolute; top:14px; right:16px; font-size:10px; color:var(--text-secondary); }
+  .weather-hourly{ display:flex; gap:10px; margin-top:14px; }
+  .weather-hour{ text-align:center; font-family:var(--font-mono); font-size:10px; color:var(--text-secondary); }
+  .weather-hour b{ display:block; color:var(--gold); font-size:11px; margin-top:2px; }
+
+  /* ---------- TAUN ---------- */
+  .panel-taun{ background:var(--bg-taun); border-color:rgba(212,168,67,0.25); }
+  .panel-taun .panel-title{ color:var(--gold-taun); }
+  .taun-last-fed{ font-size:13px; color:var(--text-secondary); margin-bottom:10px; }
+  .taun-entry{ border-left:2px solid var(--gold-taun); padding-left:10px; margin-bottom:8px; font-size:12px; color:var(--text-secondary); }
+
+  /* ---------- FOCUS ---------- */
+  .focus-task{ font-size:28px; color:var(--text-primary); margin-bottom:14px; text-align:center; }
+  .focus-timer{ font-family:var(--font-mono); font-size:64px; color:var(--gold); letter-spacing:.02em; }
+  .focus-label{ font-size:12px; color:var(--text-secondary); opacity:.6; margin-top:10px; text-transform:uppercase; letter-spacing:.1em; }
+
+  /* ---------- FINANCIAL ---------- */
+  .financial-total{ font-size:32px; color:var(--gold); font-weight:600; }
+  .local-only-badge{ position:absolute; top:14px; right:14px; font-size:9px; font-family:var(--font-mono); background:var(--teal); color:var(--text-primary); padding:3px 8px; border-radius:3px; letter-spacing:.06em; }
+  .fin-row{ display:flex; align-items:center; gap:10px; padding:8px 0; }
+  .fin-label{ flex:1; font-size:13px; color:var(--text-primary); }
+  .fin-bar-track{ flex:2; height:6px; background:rgba(200,168,78,0.08); border-radius:3px; overflow:hidden; }
+  .fin-bar-fill{ height:100%; background:var(--gold); border-radius:3px; }
+  .fin-amount{ font-family:var(--font-mono); font-size:12px; color:var(--gold); width:70px; text-align:right; }
+
+  /* ---------- BACKGROUND INDICATOR (Layer 5) ---------- */
+  #cairo-bg-indicator{
+    position:absolute; bottom:24px; right:24px;
+    height:32px; padding:0 14px;
+    display:none; align-items:center;
+    background:rgba(10,10,10,0.85);
+    border-radius:16px; border:1px solid rgba(200,168,78,0.15);
+    font-size:11px; color:var(--gold); font-family:var(--font-display);
+    z-index:45; opacity:0;
+    transition:opacity .3s var(--curve);
+  }
+  #cairo-bg-indicator.visible{ display:flex; opacity:1; }
+  #cairo-bg-indicator .shimmer{
+    background:linear-gradient(90deg, var(--gold) 0%, #fff7d6 50%, var(--gold) 100%);
+    background-size:200% auto;
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    animation:shimmer 2.2s linear infinite;
+  }
+  @keyframes shimmer{ 0%{background-position:0% 0;} 100%{background-position:200% 0;} }
+
+  /* ---------- RESPONSE TOAST ---------- */
+  #cairo-response-toast{
+    position:fixed; bottom:130px; left:50%; transform:translateX(-50%);
+    max-width:560px; width:90vw;
+    text-align:center; font-family:var(--font-display); font-size:15px;
+    color:var(--text-primary); line-height:1.6;
+    opacity:0; transition:opacity .5s var(--curve);
+    z-index:55; pointer-events:none;
+    text-shadow:0 0 20px rgba(200,168,78,0.15);
+  }
+  #cairo-response-toast.visible{ opacity:1; }
+
+  /* ---------- LIVE INPUT BAR ---------- */
+  #cairo-live-input-wrap{
+    position:fixed; bottom:28px; left:50%; transform:translateX(-50%);
+    z-index:999; display:none; align-items:center; gap:10px;
+  }
+  #cairo-live-input-wrap.visible{ display:flex; }
+  #cairo-live-input-field{
+    width:420px; max-width:75vw; padding:12px 18px;
+    background:rgba(5,5,5,0.94); border:1px solid rgba(200,168,78,0.35);
+    border-radius:24px; color:var(--text-primary);
+    font-family:var(--font-display); font-size:15px;
+    outline:none; caret-color:var(--gold);
+    transition:border-color .3s var(--curve), box-shadow .3s var(--curve);
+  }
+  #cairo-live-input-field:focus{
+    border-color:var(--gold);
+    box-shadow:0 0 24px rgba(200,168,78,0.10);
+  }
+  #cairo-live-input-field::placeholder{ color:var(--text-secondary); opacity:0.5; }
+  #cairo-live-send-btn{
+    background:rgba(200,168,78,0.10); border:1px solid rgba(200,168,78,0.30);
+    color:var(--gold); font-family:var(--font-display); font-size:13px;
+    padding:10px 18px; border-radius:20px; cursor:pointer;
+    transition:background .2s var(--curve);
+    white-space:nowrap;
+  }
+  #cairo-live-send-btn:hover{ background:rgba(200,168,78,0.22); }
+  #cairo-live-mic-btn{
+    width:42px;height:42px;border-radius:50%;
+    background:rgba(200,168,78,0.08); border:1px solid rgba(200,168,78,0.30);
+    color:var(--gold); font-family:var(--font-display); font-size:16px;
+    cursor:pointer; display:grid; place-items:center;
+    transition:background .2s var(--curve), box-shadow .2s var(--curve), border-color .2s var(--curve);
+  }
+  #cairo-live-mic-btn:hover{ background:rgba(200,168,78,0.18); }
+  #cairo-live-mic-btn.listening{
+    border-color:var(--gold);
+    box-shadow:0 0 22px rgba(200,168,78,0.24);
+    animation:mic-pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes mic-pulse{
+    0%,100%{ transform:scale(1); }
+    50%{ transform:scale(1.06); }
+  }
+
+  /* ---------- CONNECTION STATUS DOT ---------- */
+  #cairo-conn-dot{
+    position:fixed; top:16px; right:16px;
+    width:8px;height:8px; border-radius:50%;
+    background:#555; z-index:999;
+    transition:background .4s var(--curve), box-shadow .4s var(--curve);
+  }
+  #cairo-conn-dot.connected{ background:#4CAF50; box-shadow:0 0 8px rgba(76,175,80,0.45); }
+  #cairo-conn-dot.disconnected{ background:#F44336; box-shadow:0 0 8px rgba(244,67,54,0.45); }
+
+  /* ---------- DEV HARNESS (toggle with ` key) ---------- */
+  #cairo-dev-harness{
+    position:fixed; left:0; right:0; bottom:0;
+    background:rgba(5,5,5,0.92);
+    border-top:1px solid rgba(26,58,74,0.6);
+    padding:8px 14px;
+    display:none; gap:6px; flex-wrap:wrap; align-items:center;
+    font-family:var(--font-mono); font-size:10px; color:var(--teal);
+    z-index:100; pointer-events:auto;
+  }
+  #cairo-dev-harness.visible{ display:flex; }
+  #cairo-dev-harness .label{ color:#5a7a8a; margin-right:6px; text-transform:uppercase; letter-spacing:.08em; }
+  #cairo-dev-harness button{
+    background:transparent; border:1px solid rgba(200,168,78,0.25); color:var(--text-secondary);
+    font-family:var(--font-mono); font-size:10px; padding:4px 8px; border-radius:3px; cursor:pointer;
+  }
+  #cairo-dev-harness button:hover{ border-color:var(--gold); color:var(--gold); }
+  #cairo-dev-harness button.primary{ border-color:var(--gold); color:var(--gold); }
+
+  @media (prefers-reduced-motion: reduce){
+    *{ animation-duration:.01ms !important; transition-duration:.15s !important; }
+  }
+
+  @media (max-width:768px){
+    #cairo-orb-wrap{ width:180px; height:180px; }
+    .slot-right,.slot-left{ left:12px; right:12px; width:auto; max-width:none; top:auto; position:relative; margin:0 12px 12px; }
+    .slot-center{ width:92vw; }
+    #cairo-live-input-field{ max-width:60vw; font-size:14px; }
+    #cairo-response-toast{ bottom:110px; font-size:14px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="cairo-root">
+  <div id="cairo-ambient-pulse"></div>
+  <div id="cairo-orb-wrap"><canvas id="cairo-orb-canvas" width="280" height="280"></canvas></div>
+  <div id="cairo-panel-layer"></div>
+  <div id="cairo-bg-indicator"><span class="shimmer" id="cairo-bg-indicator-text">Taking notes…</span></div>
+  <div id="cairo-response-toast"></div>
+</div>
+
+<!-- Connection dot -->
+<div id="cairo-conn-dot"></div>
+
+<!-- Live input bar (for WebSocket bridge) -->
+<div id="cairo-live-input-wrap">
+  <input id="cairo-live-input-field" type="text" placeholder="Talk to Cairo... (Esc to dismiss)" />
+  <button id="cairo-live-mic-btn" title="Listen" aria-label="Listen">●</button>
+  <button id="cairo-live-send-btn">Send</button>
+</div>
+
+<!-- Dev harness (press backtick ` to toggle) -->
+<div id="cairo-dev-harness">
+  <span class="label">Dev</span>
+  <button data-orb="idle">Idle</button>
+  <button data-orb="listening">Listening</button>
+  <button data-orb="processing">Processing</button>
+  <button data-orb="speaking" id="dev-speaking">Speaking</button>
+  <button data-orb="taun">Taun</button>
+  <button data-orb="night">Night</button>
+  <button data-orb="lockdown">Lockdown</button>
+  <button data-orb="ghost">Ghost</button>
+  <button data-orb="eyes_off">Eyes Off</button>
+  <button data-orb="focus">Focus</button>
+  <button id="dev-iran" class="primary">▶ Iran Demo</button>
+  <button id="dev-clear">Clear</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* =====================================================================
+     CAIRO UI — self-contained rendering engine.
+     Pure presentation layer: accepts state objects, emits sound triggers.
+     No knowledge of the AI brain, classifier, memory, or backend logic.
+     ===================================================================== */
+
+  const CAIRO_CURVE = "cubic-bezier(0.16, 1, 0.3, 1)";
+  const REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const DEV_MODE = new URLSearchParams(window.location.search).has("dev");
+
+  const COLORS = {
+    gold: { r:200, g:168, b:78 },
+    goldTaun: { r:212, g:168, b:67 },
+    blueLockdown: { r:144, g:202, b:249 }
+  };
+
+  function lerp(a,b,t){ return a + (b-a) * t; }
+  function clamp(v,min,max){ return Math.max(min, Math.min(max,v)); }
+  function rgba(c,a){ return `rgba(${c.r},${c.g},${c.b},${a})`; }
+
+  /* ---------------------------------------------------------------------
+     ORB — canvas state machine
+     --------------------------------------------------------------------- */
+  const Orb = (function(){
+    let canvas, ctx, raf = null;
+    let state = "idle";
+    let amplitude = 0;
+    let smoothedAmp = 0;
+    let t0 = performance.now();
+    let paused = false;
+
+    function size(){
+      const w = canvas.width, h = canvas.height;
+      return { w, h, cx: w/2, cy: h/2 };
+    }
+
+    function particles(n, baseRadius, dir, speedSec, time){
+      const pts = [];
+      for(let i=0;i<n;i++){
+        const offset = (i / n) * Math.PI * 2;
+        const angle = offset + (dir * (time / (speedSec*1000)) * Math.PI * 2);
+        pts.push({ angle, x: Math.cos(angle), y: Math.sin(angle) });
+      }
+      return pts;
+    }
+
+    function drawGlow(cx, cy, radius, color, alpha){
+      const g = ctx.createRadialGradient(cx,cy,0,cx,cy,radius);
+      g.addColorStop(0, rgba(color, alpha));
+      g.addColorStop(1, rgba(color, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx,cy,radius,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    function drawParticle(cx, cy, x, y, r, color, alpha){
+      drawGlow(cx+x, cy+y, r*3, color, alpha*0.5);
+      ctx.fillStyle = rgba(color, alpha);
+      ctx.beginPath();
+      ctx.arc(cx+x, cy+y, r, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    function frame(now){
+      raf = requestAnimationFrame(frame);
+      if (paused) return;
+      const time = now - t0;
+      const { w,h,cx,cy } = size();
+      ctx.clearRect(0,0,w,h);
+
+      if (state === "ghost") return;
+
+      let color = COLORS.gold;
+      let baseOpacity = 1;
+      let ring1R = 80, ring2R = 110, ring1Speed = 8, ring2Speed = 14;
+      let coreBase = 20, coreAmpRange = 0.3, coreCycle = 3000;
+      let scale = 1, particleAlpha = 1, particleSize = 1;
+
+      smoothedAmp = lerp(smoothedAmp, amplitude, 0.18);
+
+      switch(state){
+        case "idle": break;
+        case "listening":
+          coreCycle = 1500; ring1Speed = 8/1.2; ring2Speed = 14/1.2; ring1R -= 10;
+          break;
+        case "processing":
+          ring2Speed = 7; coreCycle = 500;
+          break;
+        case "speaking":
+          coreBase = lerp(20, 50, smoothedAmp);
+          coreAmpRange = 0;
+          break;
+        case "taun":
+          color = COLORS.goldTaun; coreCycle = 4000; ring1Speed = 8/0.7; ring2Speed = 14/0.7;
+          ring1R += 15; ring2R += 15; particleSize = 1.8;
+          break;
+        case "night":
+          baseOpacity = 0.6; coreCycle = 5000; coreAmpRange = 0.15;
+          ring1Speed = 8/0.6; ring2Speed = 14/0.6;
+          break;
+        case "lockdown":
+          ring1R *= 0.7; ring2R *= 0.7; ring1Speed = 8*0.6; ring2Speed = 14*0.6;
+          coreCycle = 1400; coreAmpRange = 0.2;
+          break;
+        case "eyes_off":
+          baseOpacity = 0.4; scale = 0.85; particleAlpha = 0.3; coreAmpRange = 0.15;
+          break;
+        case "focus":
+          coreAmpRange = 0; coreBase = 22;
+          break;
+      }
+
+      ctx.save();
+      ctx.translate(cx,cy); ctx.scale(scale,scale); ctx.translate(-cx,-cy);
+
+      let coreAlpha;
+      if (state === "speaking"){
+        coreAlpha = lerp(0.35, 0.85, smoothedAmp);
+      } else if (state === "focus"){
+        coreAlpha = 0.25;
+      } else {
+        const phase = (time % coreCycle) / coreCycle;
+        const wave = (Math.sin(phase * Math.PI * 2) + 1) / 2;
+        coreAlpha = (0.3 + wave * coreAmpRange);
+      }
+      coreAlpha *= baseOpacity;
+      let coreRadius = state === "speaking" ? coreBase : (coreBase + (Math.sin((time % coreCycle)/coreCycle*Math.PI*2)*5));
+
+      if (state === "lockdown"){
+        drawGlow(cx,cy,coreRadius*1.4, COLORS.blueLockdown, coreAlpha*0.6);
+      }
+      drawGlow(cx,cy,coreRadius*1.4, color, coreAlpha);
+      ctx.fillStyle = rgba(color, clamp(coreAlpha*1.3,0,1));
+      ctx.beginPath(); ctx.arc(cx,cy,coreRadius*0.4,0,Math.PI*2); ctx.fill();
+
+      const ring1 = particles(state==="night"?8:14, ring1R, 1, ring1Speed, time);
+      const ring2 = particles(state==="night"?6:10, ring2R, -1, ring2Speed, time);
+
+      ring1.forEach((p,i)=>{
+        let a = particleAlpha * baseOpacity;
+        if (state === "speaking"){
+          const wavePhase = (time/600 + i/14) % 1;
+          a = particleAlpha * baseOpacity * lerp(0.4, 1, (Math.sin(wavePhase*Math.PI*2)+1)/2 * smoothedAmp + (1-smoothedAmp)*0.5);
+        }
+        drawParticle(cx,cy, p.x*ring1R, p.y*ring1R, (2.5)*particleSize, color, a);
+      });
+      ring2.forEach((p)=>{
+        let a = particleAlpha * baseOpacity * 0.85;
+        if (state === "speaking") a = lerp(a*0.6, a, smoothedAmp);
+        drawParticle(cx,cy, p.x*ring2R, p.y*ring2R, 2*particleSize, color, a);
+      });
+
+      ctx.restore();
+    }
+
+    return {
+      init(c){
+        canvas = c; ctx = canvas.getContext("2d");
+        if (!ctx){ console.warn("Canvas 2D unsupported"); return; }
+        raf = requestAnimationFrame(frame);
+      },
+      setState(s){ state = s; },
+      setAmplitude(a){ amplitude = clamp(a,0,1); },
+      pause(){ paused = true; const {w,h} = size(); ctx && ctx.clearRect(0,0,w,h); },
+      resume(){ paused = false; },
+      destroy(){ if (raf) cancelAnimationFrame(raf); }
+    };
+  })();
+
+  /* ---------------------------------------------------------------------
+     SOUND TRIGGER PROTOCOL
+     --------------------------------------------------------------------- */
+  const SoundBus = (function(){
+    let listeners = [];
+    return {
+      on(cb){ listeners.push(cb); },
+      emit(trigger){
+        const evt = { trigger, timestamp: performance.now() };
+        listeners.forEach(cb => { try{ cb(evt); }catch(e){ console.error(e); } });
+      }
+    };
+  })();
+
+  /* ---------------------------------------------------------------------
+     PANEL ENGINE
+     --------------------------------------------------------------------- */
+  const PanelEngine = (function(){
+    let layer;
+    let mounted = {};
+
+    const NATURAL_SLOT = {
+      news:'right', map:'center', schedule:'right', weather:'top',
+      music:'bottom', taun:'right', focus:'fullscreen', financial:'center',
+      just_talking:null
+    };
+    const ENTRY_SOUND = {
+      news:'panel_slide_in', map:'map_open', schedule:'panel_slide_in',
+      weather:'panel_slide_in', music:'panel_slide_in', taun:'panel_slide_in',
+      focus:'focus_activate', financial:'data_cascade_start', just_talking:null
+    };
+
+    function esc(s){ return (s===undefined||s===null) ? '' : String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+    function buildBody(def){
+      const d = def.data || {};
+      switch(def.type){
+        case 'news': {
+          const items = d.items || [{source:'—',headline:'No data provided',summary:'',time:''}];
+          return `<div class="panel-eyebrow">News</div>` +
+            items.map(it => `
+              <div class="news-card">
+                <div class="news-source">${esc(it.source)}</div>
+                <div class="news-headline">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none">${esc(it.headline)}</a>` : esc(it.headline)}</div>
+                <div class="news-summary">${esc(it.summary)}</div>
+                <div class="news-time">${esc(it.time)}</div>
+              </div>`).join('');
+        }
+        case 'map': {
+          const region = esc(d.region || 'unknown region');
+          const stats = d.stats || [];
+          return `
+            <div class="map-canvas-wrap" id="map-canvas-${def._id}">
+              ${d.mapUrl ? `<iframe title="${region} map" src="${esc(d.mapUrl)}" loading="lazy"></iframe>` : ''}
+              <div class="map-region-label">${region.toUpperCase()}</div>
+            </div>
+            <div class="map-chip-row">${stats.map(s=>`<span class="map-chip">${esc(s)}</span>`).join('')}</div>`;
+        }
+        case 'schedule': {
+          const events = d.events || [];
+          return `<div class="panel-eyebrow">Schedule</div>` +
+            events.map(ev => `
+              <div class="schedule-row">
+                <div class="schedule-time">${esc(ev.time)}</div>
+                <div class="schedule-block ${esc(ev.priority||'')}">
+                  <div class="schedule-event-title">${esc(ev.title)}</div>
+                  <div class="schedule-event-detail">${esc(ev.detail||'')}</div>
+                </div>
+              </div>`).join('');
+        }
+        case 'weather': {
+          return `
+            <div class="weather-location">${esc(d.location||'')}</div>
+            <div class="weather-temp">${esc(d.temp ?? '--')}°</div>
+            <div class="weather-cond">${esc(d.condition||'')}</div>
+            <div class="weather-hourly">${(d.hourly||[]).map(h=>`<div class="weather-hour">${esc(h.time)}<b>${esc(h.temp)}°</b></div>`).join('')}</div>`;
+        }
+        case 'music': {
+          return `<div class="panel-eyebrow">Now Playing</div><div class="panel-title" style="font-size:14px">${esc(d.track||'—')}</div><div class="panel-sub">${esc(d.artist||'')}</div>`;
+        }
+        case 'taun': {
+          return `
+            <div class="panel-title">Taun</div>
+            <div class="taun-last-fed">Last fed: ${esc(d.lastFed||'—')}</div>
+            ${(d.logs||[]).map(l=>`<div class="taun-entry">${esc(l.date)} — ${esc(l.note)}</div>`).join('')}`;
+        }
+        case 'focus': {
+          return `
+            <div class="focus-task">${esc(d.task||'Focus session')}</div>
+            <div class="focus-timer">${esc(d.timer||'00:00')}</div>
+            <div class="focus-label">In focus — notifications silenced</div>`;
+        }
+        case 'financial': {
+          const rows = d.categories || [];
+          const max = Math.max(1, ...rows.map(r=>r.amount||0));
+          return `
+            <span class="local-only-badge">LOCAL ONLY</span>
+            <div class="panel-eyebrow">This month</div>
+            <div class="financial-total">${esc(d.total||'—')}</div>
+            ${rows.map(r=>`
+              <div class="fin-row">
+                <div class="fin-label">${esc(r.label)}</div>
+                <div class="fin-bar-track"><div class="fin-bar-fill" style="width:${(r.amount/max*100)||0}%"></div></div>
+                <div class="fin-amount">${esc(r.amount)}</div>
+              </div>`).join('')}`;
+        }
+        default: return '';
+      }
+    }
+
+    function render(def){
+      const slot = def.slot || NATURAL_SLOT[def.type] || 'center';
+      const el = document.createElement('div');
+      def._id = def.type + '-' + Math.random().toString(36).slice(2,8);
+      el.id = 'panel-' + def._id;
+      el.className = `cairo-panel panel-${def.type} slot-${slot} enter`;
+      el.dataset.slot = slot;
+      el.dataset.type = def.type;
+      el.style.zIndex = 30 + (def.priority || 1);
+      el.innerHTML = `<button class="panel-close" aria-label="Dismiss">✕</button>` + buildBody(def);
+      el.querySelector('.panel-close').addEventListener('click', () => {
+        SoundBus.emit('shutdown');
+        dismiss(def.type);
+      });
+      layer.appendChild(el);
+
+      if (!REDUCED_MOTION){
+        el.classList.add('enter-from');
+        requestAnimationFrame(()=>{
+          requestAnimationFrame(()=>{
+            el.classList.remove('enter-from');
+            el.style.opacity = '1';
+          });
+        });
+      } else {
+        el.style.transition = 'opacity .15s linear';
+        requestAnimationFrame(()=>{ el.style.opacity = '1'; });
+      }
+
+      const sound = ENTRY_SOUND[def.type];
+      if (sound) SoundBus.emit(sound);
+      if (def.type === 'map'){
+        requestAnimationFrame(()=> SoundBus.emit('map_zoom'));
+        setTimeout(()=> SoundBus.emit('map_highlight'), 350);
+      }
+      if (def.type === 'financial'){
+        setTimeout(()=> SoundBus.emit('data_cascade_end'), 400);
+      }
+
+      return el;
+    }
+
+    function dismiss(type){
+      const el = mounted[type];
+      if (!el) return;
+      el.classList.add('exit');
+      el.style.transform = (el.dataset.slot === 'center') ? 'translate(-50%,-50%) scale(.97)' : 'scale(.97)';
+      setTimeout(()=>{ el.remove(); }, REDUCED_MOTION ? 150 : 350);
+      delete mounted[type];
+    }
+
+    return {
+      init(l){ layer = l; },
+      sync(activePanels){
+        activePanels = activePanels || [];
+        const wantedTypes = new Set(activePanels.map(p=>p.type));
+        Object.keys(mounted).forEach(type=>{
+          if (!wantedTypes.has(type)) dismiss(type);
+        });
+        activePanels.forEach(def=>{
+          if (!mounted[def.type] && def.type !== 'just_talking'){
+            mounted[def.type] = render(def);
+          }
+        });
+        return Object.keys(mounted).length;
+      },
+      dismissPanel(type){ dismiss(type); },
+      dismissAll(){ Object.keys(mounted).forEach(dismiss); }
+    };
+  })();
+
+  /* ---------------------------------------------------------------------
+     PUBLIC API — cairoUI
+     --------------------------------------------------------------------- */
+  let rootEl, orbWrap, ambientPulse, bgIndicator, bgIndicatorText, responseToast;
+  let lastState = null;
+
+  function applyOrbPosition(panelCount){
+    orbWrap.classList.remove('corner-tl','corner-tr');
+    if (panelCount > 0){
+      const hasLeftSlot = !!document.querySelector('.cairo-panel[data-slot="left"]');
+      orbWrap.classList.add(hasLeftSlot ? 'corner-tr' : 'corner-tl');
+    }
+  }
+
+  window.cairoUI = {
+    init(container){
+      rootEl = document.getElementById('cairo-root');
+      if (container && container !== document.body && container !== rootEl) container.appendChild(rootEl);
+      orbWrap = document.getElementById('cairo-orb-wrap');
+      ambientPulse = document.getElementById('cairo-ambient-pulse');
+      bgIndicator = document.getElementById('cairo-bg-indicator');
+      bgIndicatorText = document.getElementById('cairo-bg-indicator-text');
+      responseToast = document.getElementById('cairo-response-toast');
+      Orb.init(document.getElementById('cairo-orb-canvas'));
+      PanelEngine.init(document.getElementById('cairo-panel-layer'));
+    },
+
+    updateState(state){
+      lastState = state;
+      const orbState = state.orbState || 'idle';
+      Orb.setState(orbState);
+      if (orbState === 'ghost'){ Orb.pause(); } else { Orb.resume(); }
+
+      const panelCount = PanelEngine.sync(state.activePanels);
+      applyOrbPosition(panelCount);
+
+      ambientPulse.classList.toggle('visible', !!state.ambientPulseVisible && orbState !== 'ghost');
+      ambientPulse.classList.toggle('night', orbState === 'night');
+
+      if (state.backgroundIndicator){
+        const labels = { taking_notes:'Taking notes…', scanning_receipt:'Scanning receipt…', processing:'Processing…' };
+        bgIndicatorText.textContent = labels[state.backgroundIndicator] || state.backgroundIndicator;
+        bgIndicator.classList.add('visible');
+      } else {
+        bgIndicator.classList.remove('visible');
+      }
+
+      if (typeof state.voiceAmplitude === 'number') Orb.setAmplitude(state.voiceAmplitude);
+    },
+
+    onSoundTrigger(cb){ SoundBus.on(cb); },
+
+    setVoiceAmplitude(a){ Orb.setAmplitude(a); },
+
+    showResponse(text){
+      if (!responseToast) return;
+      responseToast.textContent = text;
+      responseToast.classList.add('visible');
+      clearTimeout(responseToast._timeout);
+      responseToast._timeout = setTimeout(() => {
+        responseToast.classList.remove('visible');
+      }, 8000);
+    },
+
+    dismissPanel(type){
+      PanelEngine.dismissPanel(type);
+      applyOrbPosition(document.querySelectorAll('.cairo-panel').length);
+    },
+
+    dismissAllPanels(){
+      PanelEngine.dismissAll();
+      applyOrbPosition(0);
+    },
+
+    destroy(){ Orb.destroy(); PanelEngine.dismissAll(); }
+  };
+
+  /* ---------------------------------------------------------------------
+     DEMO — Iran Flow (still works standalone)
+     --------------------------------------------------------------------- */
+  function wait(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+  window.demonstrateIranFlow = async function(){
+    const ui = window.cairoUI;
+    ui.updateState({ layer:3, orbState:'processing', activePanels:[], ambientPulseVisible:false, backgroundIndicator:null, voiceAmplitude:0, currentTime:new Date().toISOString() });
+    await wait(1200);
+
+    ui.updateState({
+      layer:4, orbState:'speaking',
+      activePanels:[{ type:'map', data:{ region:'Iran', stats:['Capital: Tehran','Pop: 88M','Currency: Rial'] }, slot:'center', priority:1 }],
+      ambientPulseVisible:false, backgroundIndicator:null, voiceAmplitude:0, currentTime:new Date().toISOString()
+    });
+    await wait(900);
+
+    let i = 0;
+    const ampInterval = setInterval(()=>{
+      i++;
+      ui.setVoiceAmplitude(clamp(0.5 + Math.sin(i/4)*0.4 + Math.random()*0.1, 0, 1));
+    }, 33);
+    await wait(600);
+
+    ui.updateState({
+      layer:4, orbState:'speaking',
+      activePanels:[
+        { type:'map', data:{ region:'Iran', stats:['Capital: Tehran','Pop: 88M','Currency: Rial'] }, slot:'center', priority:1 },
+        { type:'news', data:{ items:[
+          { source:'Reuters', headline:'Regional tensions update', summary:'Brief, sourced summary of the latest developments.', time:'2h ago' },
+          { source:'AP', headline:'Diplomatic talks continue', summary:'Second-order context line for the story.', time:'5h ago' }
+        ]}, slot:'right', priority:2 }
+      ],
+      ambientPulseVisible:false, backgroundIndicator:null, voiceAmplitude:0, currentTime:new Date().toISOString()
+    });
+
+    await wait(2600);
+    clearInterval(ampInterval);
+    ui.setVoiceAmplitude(0);
+
+    ui.updateState({
+      layer:5, orbState:'idle',
+      activePanels:[
+        { type:'map', data:{ region:'Iran', stats:['Capital: Tehran','Pop: 88M','Currency: Rial'] }, slot:'center', priority:1 },
+        { type:'news', data:{ items:[
+          { source:'Reuters', headline:'Regional tensions update', summary:'Brief, sourced summary.', time:'2h ago' },
+          { source:'AP', headline:'Diplomatic talks continue', summary:'Second-order context.', time:'5h ago' }
+        ]}, slot:'right', priority:2 }
+      ],
+      ambientPulseVisible:true, backgroundIndicator:null, voiceAmplitude:0, currentTime:new Date().toISOString()
+    });
+  };
+
+  /* =====================================================================
+     WEBSOCKET BRIDGE CLIENT
+     Connects to main.py's CairoBridge server.
+     ===================================================================== */
+  (function(){
+    const WS_URL = "ws://localhost:8765";
+    let ws = null;
+    let reconnectTimer = null;
+
+    const inputWrap = document.getElementById("cairo-live-input-wrap");
+    const field = document.getElementById("cairo-live-input-field");
+    const sendBtn = document.getElementById("cairo-live-send-btn");
+    const micBtn = document.getElementById("cairo-live-mic-btn");
+    const connDot = document.getElementById("cairo-conn-dot");
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let isListening = false;
+
+    function showInput(){
+      inputWrap.classList.add("visible");
+      field.focus();
+    }
+    function hideInput(){
+      inputWrap.classList.remove("visible");
+      field.value = "";
+    }
+    function submit(){
+      const text = field.value.trim();
+      if (!text) return;
+      sendQuery(text);
+      field.value = "";
+      hideInput();
+    }
+
+    function setListening(active){
+      isListening = active;
+      micBtn.classList.toggle("listening", active);
+      micBtn.textContent = active ? "■" : "●";
+      if (window.cairoUI){
+        window.cairoUI.updateState({
+          layer:3, orbState:active ? "listening" : "idle",
+          activePanels:[], ambientPulseVisible:!active,
+          backgroundIndicator:null, voiceAmplitude:0,
+          currentTime:new Date().toISOString()
+        });
+      }
+    }
+
+    function startListening(){
+      showInput();
+      if (!SpeechRecognition){
+        field.placeholder = "Speech recognition is not available in this browser.";
+        field.focus();
+        return;
+      }
+      if (!recognition){
+        recognition = new SpeechRecognition();
+        recognition.continuous = false;
+        recognition.interimResults = true;
+        recognition.lang = "en-US";
+        recognition.onstart = () => setListening(true);
+        recognition.onend = () => setListening(false);
+        recognition.onerror = () => setListening(false);
+        recognition.onresult = (event) => {
+          let interim = "";
+          let finalText = "";
+          for (let i = event.resultIndex; i < event.results.length; i++){
+            const chunk = event.results[i][0].transcript;
+            if (event.results[i].isFinal) finalText += chunk;
+            else interim += chunk;
+          }
+          field.value = (finalText || interim).trim();
+          if (finalText.trim()){
+            sendQuery(finalText.trim());
+            field.value = "";
+            hideInput();
+          }
+        };
+      }
+      try { recognition.start(); } catch(e) { recognition.stop(); }
+    }
+
+    function stopListening(){
+      if (recognition && isListening) recognition.stop();
+    }
+
+    function sendQuery(text){
+      if (!ws || ws.readyState !== WebSocket.OPEN){
+        console.warn("[bridge] Not connected. Reconnecting...");
+        connect();
+        setTimeout(() => sendQuery(text), 800);
+        return;
+      }
+      ws.send(JSON.stringify({ type: "query", text: text }));
+    }
+
+    function connect(){
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+      connDot.className = "";
+      console.log("[bridge] →", WS_URL);
+      try { ws = new WebSocket(WS_URL); } catch(e){
+        console.error("[bridge] Failed:", e);
+        scheduleReconnect();
+        return;
+      }
+
+      ws.onopen = () => {
+        console.log("[bridge] ✓ Connected");
+        connDot.className = "connected";
+        if (reconnectTimer){ clearTimeout(reconnectTimer); reconnectTimer = null; }
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          switch(msg.type){
+            case "state_update":
+              if (window.cairoUI && msg.state) window.cairoUI.updateState(msg.state);
+              break;
+            case "response":
+              console.log("[cairo]", msg.text);
+              if (window.cairoUI && msg.text) window.cairoUI.showResponse(msg.text);
+              break;
+            case "voice_amplitude":
+              if (window.cairoUI && typeof msg.amplitude === "number")
+                window.cairoUI.setVoiceAmplitude(msg.amplitude);
+              break;
+          }
+        } catch(e){ console.error("[bridge] bad msg:", e); }
+      };
+
+      ws.onclose = (e) => {
+        console.log("[bridge] ✗ Disconnected —", e.code);
+        connDot.className = "disconnected";
+        ws = null;
+        scheduleReconnect();
+      };
+
+      ws.onerror = () => { connDot.className = "disconnected"; };
+    }
+
+    function scheduleReconnect(){
+      if (reconnectTimer) return;
+      connDot.className = "disconnected";
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 3000);
+    }
+
+    // Keyboard: type anywhere to open input, Esc to close, Enter to send
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "BUTTON") return;
+      if (e.key === "Escape"){ stopListening(); hideInput(); return; }
+      if (e.key === "`" && DEV_MODE){  // backtick toggles dev harness in explicit dev mode only
+        const h = document.getElementById("cairo-dev-harness");
+        h.classList.toggle("visible");
+        return;
+      }
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey){
+        showInput();
+      }
+    });
+
+    field.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") submit();
+      if (e.key === "Escape"){ stopListening(); hideInput(); }
+    });
+    sendBtn.addEventListener("click", submit);
+    micBtn.addEventListener("click", () => isListening ? stopListening() : startListening());
+
+    // Relay sound triggers from UI panels → backend
+    if (window.cairoUI && window.cairoUI.onSoundTrigger){
+      window.cairoUI.onSoundTrigger((evt) => {
+        if (ws && ws.readyState === WebSocket.OPEN){
+          ws.send(JSON.stringify({ type: "sound_trigger", trigger: evt.trigger }));
+        }
+      });
+    }
+
+    // Expose for console testing
+    window.cairoBridge = { sendQuery, connect, ws: () => ws };
+
+    // Boot
+    connect();
+
+    console.log("%c[bridge] Cairo WebSocket client loaded. Type anywhere to talk.%c\n       Press ` (backtick) for dev harness.",
+      "color:#C8A84E;", "color:#8A8278;");
+  })();
+
+  /* =====================================================================
+     DEV HARNESS WIRING (toggle with backtick key ` )
+     ===================================================================== */
+  document.addEventListener('DOMContentLoaded', () => {
+    cairoUI.init(document.getElementById('cairo-root'));
+    cairoUI.updateState({
+      layer:2, orbState:'idle', activePanels:[],
+      ambientPulseVisible:true, backgroundIndicator:null,
+      voiceAmplitude:0, currentTime:new Date().toISOString()
+    });
+
+   // Procedural Sci-Fi Sound Synthesizer
+    // Enhanced Procedural Sci-Fi Sound Synthesizer
+    // High-Fidelity Cinematic Sound Synthesizer
+    let audioCtx = null;
+    
+    function initAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    cairoUI.onSoundTrigger(evt => {
+      console.log('[sound]', evt.trigger);
+      initAudio();
+      if (!audioCtx) return;
+
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const filter = audioCtx.createBiquadFilter();
+      
+      // Route: Oscillator -> Lowpass Filter -> Gain Envelope -> Speakers
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      
+      // Warm lowpass filter to remove harsh "farty" overtones
+      filter.type = 'lowpass';
+
+      switch(evt.trigger) {
+        case 'map_open':
+        case 'panel_slide_in':
+          // Deep, elegant mechanical/holographic canopy sweep
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(140, now);
+          osc.frequency.exponentialRampToValueAtTime(280, now + 0.4);
+          filter.frequency.setValueAtTime(450, now);
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+          osc.start(now);
+          osc.stop(now + 0.4);
+          break;
+
+        case 'map_zoom':
+          // Smooth holographic telemetry focus
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(320, now);
+          osc.frequency.exponentialRampToValueAtTime(580, now + 0.25);
+          filter.frequency.setValueAtTime(700, now);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+          osc.start(now);
+          osc.stop(now + 0.25);
+          break;
+
+        case 'map_highlight':
+          // Crisp, pristine tactical submarine/sonar radar ping
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(950, now);
+          filter.frequency.setValueAtTime(1200, now);
+          gain.gain.setValueAtTime(0.12, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+          osc.start(now);
+          osc.stop(now + 0.6);
+          break;
+
+        case 'data_cascade':
+        case 'frame_update':
+          // Microscopic, soft textured digital bits
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(900 + Math.random() * 300, now);
+          filter.frequency.setValueAtTime(1000, now);
+          gain.gain.setValueAtTime(0.02, now);
+          gain.gain.linearRampToValueAtTime(0, now + 0.04);
+          osc.start(now);
+          osc.stop(now + 0.04);
+          break;
+
+        case 'state_change':
+        case 'click':
+          // High-tech executive double-chirp chime
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(750, now);
+          osc.frequency.setValueAtTime(1500, now + 0.04);
+          filter.frequency.setValueAtTime(2000, now);
+          gain.gain.setValueAtTime(0.05, now);
+          gain.gain.linearRampToValueAtTime(0, now + 0.1);
+          osc.start(now);
+          osc.stop(now + 0.1);
+          break;
+          
+        default:
+          // Low, non-intrusive UI element click
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(600, now);
+          filter.frequency.setValueAtTime(800, now);
+          gain.gain.setValueAtTime(0.04, now);
+          gain.gain.linearRampToValueAtTime(0, now + 0.03);
+          osc.start(now);
+          osc.stop(now + 0.03);
+      }
+    });
+    
+
+    let speakingDemo = null;
+    document.querySelectorAll('#cairo-dev-harness button[data-orb]').forEach(btn=>{
+      btn.addEventListener('click', () => {
+        const s = btn.dataset.orb;
+        if (speakingDemo){ clearInterval(speakingDemo); speakingDemo = null; }
+        cairoUI.updateState({
+          layer: s==='ghost'?1:3, orbState:s,
+          activePanels: lastState ? lastState.activePanels : [],
+          ambientPulseVisible: s!=='ghost', backgroundIndicator:null,
+          voiceAmplitude:0, currentTime:new Date().toISOString()
+        });
+        if (s === 'speaking'){
+          let i=0;
+          speakingDemo = setInterval(()=> cairoUI.setVoiceAmplitude(clamp(0.5+Math.sin(i++/4)*0.4+Math.random()*0.1,0,1)), 33);
+        }
+      });
+    });
+
+    document.getElementById('dev-iran').addEventListener('click', () => {
+  if (window.cairoBridge && window.cairoBridge.sendQuery) {
+    window.cairoBridge.sendQuery("Iran Demo");
+  } else {
+    console.error("[bridge] Cannot run demo; WebSocket connection is offline.");
+  }
+});
+    document.getElementById('dev-clear').addEventListener('click', () => cairoUI.dismissAllPanels());
+  });
+
+})();
+</script>
+</body>
+</html>
