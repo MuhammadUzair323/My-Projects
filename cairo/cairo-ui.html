@@ -8,12 +8,14 @@
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root{
-    --bg:#0A0A0A;
+    --bg:#000000;
     --bg-deep:#050505;
     --bg-taun:#0A0A08;
     --gold:#C8A84E;
     --gold-taun:#D4A843;
     --gold-glow:rgba(200,168,78,0.15);
+    --amber:#D98A2B;
+    --red:#C24B3E;
     --teal:#1A3A4A;
     --blue-lockdown:rgba(144,202,249,0.15);
     --text-primary:#E8E0D0;
@@ -21,6 +23,7 @@
     --curve:cubic-bezier(0.16,1,0.3,1);
     --font-display:'Space Grotesk',system-ui,sans-serif;
     --font-mono:'JetBrains Mono',monospace;
+    --glass-bg:rgba(8,8,8,0.72);
   }
   *{box-sizing:border-box;}
   html,body{margin:0;padding:0;width:100%;height:100%;background:var(--bg);overflow:hidden;}
@@ -76,7 +79,9 @@
   }
   .cairo-panel{
     position:absolute;
-    background:var(--bg-deep);
+    background:var(--glass-bg);
+    backdrop-filter:blur(14px) saturate(1.1);
+    -webkit-backdrop-filter:blur(14px) saturate(1.1);
     border:1px solid rgba(200,168,78,0.18);
     border-radius:6px;
     padding:18px 20px;
@@ -87,6 +92,27 @@
   }
   .cairo-panel.enter{ transition:opacity .5s var(--curve), transform .5s var(--curve); }
   .cairo-panel.exit{ transition:opacity .35s var(--curve), transform .35s var(--curve); opacity:0 !important; }
+  .cairo-panel.active-glow{ animation:panel-border-glow 3s ease-in-out infinite; }
+  @keyframes panel-border-glow{
+    0%,100%{ border-color:rgba(200,168,78,0.18); }
+    50%{ border-color:rgba(200,168,78,0.42); }
+  }
+  .cairo-panel.priority-high{ border-color:rgba(194,75,62,0.55); }
+  .cairo-panel.priority-high.active-glow{ animation:panel-border-glow-alert 2.2s ease-in-out infinite; }
+  @keyframes panel-border-glow-alert{
+    0%,100%{ border-color:rgba(194,75,62,0.4); box-shadow:0 12px 40px rgba(0,0,0,0.55); }
+    50%{ border-color:rgba(194,75,62,0.85); box-shadow:0 12px 40px rgba(0,0,0,0.55), 0 0 24px rgba(194,75,62,0.25); }
+  }
+
+  /* ---------- SKELETON / LOADING ---------- */
+  .panel-skeleton{ display:flex; flex-direction:column; gap:8px; }
+  .skeleton-line{ height:12px; border-radius:3px; background:linear-gradient(90deg, rgba(200,168,78,0.06) 25%, rgba(200,168,78,0.16) 37%, rgba(200,168,78,0.06) 63%); background-size:400% 100%; animation:skeleton-shimmer 1.4s ease infinite; }
+  .skeleton-line.w60{ width:60%; } .skeleton-line.w80{ width:80%; } .skeleton-line.w40{ width:40%; }
+  @keyframes skeleton-shimmer{ 0%{background-position:100% 0;} 100%{background-position:0 0;} }
+  .panel-error{ display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 0; text-align:center; }
+  .panel-error-text{ font-size:13px; color:var(--text-secondary); }
+  .panel-error-retry{ font-family:var(--font-mono); font-size:11px; color:var(--gold); background:rgba(200,168,78,0.08); border:1px solid rgba(200,168,78,0.3); padding:6px 14px; border-radius:4px; cursor:pointer; }
+  .panel-error-retry:hover{ background:rgba(200,168,78,0.18); }
 
   .panel-eyebrow{ font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); opacity:.75; font-family:var(--font-mono); margin-bottom:6px; }
   .panel-title{ font-size:18px; font-weight:600; color:var(--text-primary); margin:0 0 4px; }
@@ -113,8 +139,14 @@
 
   /* ---------- NEWS ---------- */
   .panel-news{ border-left:2px solid var(--gold); }
-  .news-card{ padding:10px 0; border-bottom:1px solid rgba(200,168,78,0.08); }
+  .news-tabs{ display:flex; gap:6px; margin-bottom:10px; }
+  .news-tab{ font-family:var(--font-mono); font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-secondary); background:transparent; border:1px solid rgba(200,168,78,0.15); padding:4px 10px; border-radius:3px; cursor:pointer; transition:color .2s var(--curve), border-color .2s var(--curve); }
+  .news-tab.active{ color:var(--gold); border-color:var(--gold); }
+  .news-tab:hover{ color:var(--gold); }
+  .news-card{ padding:10px 0; border-bottom:1px solid rgba(200,168,78,0.08); position:relative; }
   .news-card:last-child{ border-bottom:none; }
+  .news-card.crisis{ border-left:2px solid var(--red); padding-left:10px; background:rgba(194,75,62,0.05); }
+  .news-warn-icon{ display:inline-block; margin-right:5px; color:var(--red); }
   .news-source{ font-size:10px; text-transform:uppercase; letter-spacing:.1em; color:var(--gold); opacity:.7; font-family:var(--font-mono); }
   .news-headline{ font-size:16px; color:var(--text-primary); margin:4px 0; font-weight:500; }
   .news-summary{ font-size:13px; color:var(--text-secondary); line-height:1.5; }
@@ -127,6 +159,8 @@
   .map-chip-row{ display:flex; gap:10px; padding:12px 16px; flex-wrap:wrap; }
   .map-chip{ font-family:var(--font-mono); font-size:11px; color:var(--gold); background:rgba(200,168,78,0.06); border:1px solid rgba(200,168,78,0.15); padding:4px 10px; border-radius:3px; }
   .map-region-label{ position:absolute; bottom:10px; left:14px; font-size:13px; color:var(--text-primary); font-family:var(--font-mono); letter-spacing:.04em; }
+  .map-crisis-dot{ position:absolute; top:14px; right:16px; display:flex; align-items:center; gap:6px; font-family:var(--font-mono); font-size:10px; color:var(--red); text-transform:uppercase; letter-spacing:.08em; }
+  .map-crisis-dot::before{ content:''; width:8px; height:8px; border-radius:50%; background:var(--red); box-shadow:0 0 6px 2px rgba(194,75,62,0.5); animation:ambient-breathe 1.6s ease-in-out infinite; }
 
   /* ---------- SCHEDULE ---------- */
   .schedule-row{ display:flex; gap:12px; padding:8px 0; position:relative; }
@@ -139,9 +173,12 @@
 
   /* ---------- WEATHER ---------- */
   .panel-weather{ width:280px !important; }
+  .weather-row{ display:flex; align-items:center; gap:12px; }
   .weather-temp{ font-size:48px; font-weight:600; color:var(--text-primary); line-height:1; }
   .weather-cond{ font-size:14px; color:var(--text-secondary); margin-top:4px; }
   .weather-location{ position:absolute; top:14px; right:16px; font-size:10px; color:var(--text-secondary); }
+  .weather-meta{ display:flex; gap:14px; margin-top:8px; font-family:var(--font-mono); font-size:10px; color:var(--text-secondary); }
+  .weather-meta b{ color:var(--gold); }
   .weather-hourly{ display:flex; gap:10px; margin-top:14px; }
   .weather-hour{ text-align:center; font-family:var(--font-mono); font-size:10px; color:var(--text-secondary); }
   .weather-hour b{ display:block; color:var(--gold); font-size:11px; margin-top:2px; }
@@ -151,6 +188,10 @@
   .panel-taun .panel-title{ color:var(--gold-taun); }
   .taun-last-fed{ font-size:13px; color:var(--text-secondary); margin-bottom:10px; }
   .taun-entry{ border-left:2px solid var(--gold-taun); padding-left:10px; margin-bottom:8px; font-size:12px; color:var(--text-secondary); }
+  .taun-photo-placeholder{ width:100%; height:110px; border-radius:5px; margin-bottom:10px; background:repeating-linear-gradient(45deg, rgba(212,168,67,0.06), rgba(212,168,67,0.06) 10px, rgba(212,168,67,0.1) 10px, rgba(212,168,67,0.1) 20px); display:flex; align-items:center; justify-content:center; color:var(--text-secondary); font-size:11px; font-family:var(--font-mono); }
+  .taun-health-row{ display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); padding:4px 0; border-top:1px solid rgba(212,168,67,0.1); }
+  .taun-health-row b{ color:var(--gold-taun); }
+  .taun-feed-timer{ font-family:var(--font-mono); font-size:20px; color:var(--gold-taun); margin:8px 0; }
 
   /* ---------- FOCUS ---------- */
   .focus-task{ font-size:28px; color:var(--text-primary); margin-bottom:14px; text-align:center; }
@@ -160,11 +201,90 @@
   /* ---------- FINANCIAL ---------- */
   .financial-total{ font-size:32px; color:var(--gold); font-weight:600; }
   .local-only-badge{ position:absolute; top:14px; right:14px; font-size:9px; font-family:var(--font-mono); background:var(--teal); color:var(--text-primary); padding:3px 8px; border-radius:3px; letter-spacing:.06em; }
+  .fin-chart{ display:flex; align-items:flex-end; gap:6px; height:70px; margin:14px 0; }
+  .fin-chart-bar{ flex:1; background:linear-gradient(180deg, var(--gold), rgba(200,168,78,0.35)); border-radius:2px 2px 0 0; min-height:3px; }
   .fin-row{ display:flex; align-items:center; gap:10px; padding:8px 0; }
   .fin-label{ flex:1; font-size:13px; color:var(--text-primary); }
   .fin-bar-track{ flex:2; height:6px; background:rgba(200,168,78,0.08); border-radius:3px; overflow:hidden; }
   .fin-bar-fill{ height:100%; background:var(--gold); border-radius:3px; }
+  .fin-pct{ font-family:var(--font-mono); font-size:10px; color:var(--text-secondary); width:34px; text-align:right; }
   .fin-amount{ font-family:var(--font-mono); font-size:12px; color:var(--gold); width:70px; text-align:right; }
+
+  /* ---------- DASHBOARD / HUD ---------- */
+  .cairo-panel.panel-dashboard.slot-center{ width:min(94vw,1100px); background:transparent; border:none; box-shadow:none; backdrop-filter:none; padding:0; }
+  .dash-grid{ display:grid; grid-template-columns:220px 1fr 220px; gap:24px; align-items:start; }
+  .dash-clock{ text-align:center; grid-column:2; }
+  .dash-clock-time{ font-family:var(--font-mono); font-size:64px; color:var(--gold); text-shadow:0 0 24px var(--gold-glow); letter-spacing:.02em; }
+  .dash-clock-date{ font-size:15px; color:var(--text-secondary); margin-top:6px; letter-spacing:.04em; }
+  .dash-card{ background:var(--glass-bg); backdrop-filter:blur(14px); border:1px solid rgba(200,168,78,0.14); border-radius:6px; padding:14px 16px; margin-bottom:14px; }
+  .dash-card-title{ font-size:10px; text-transform:uppercase; letter-spacing:.1em; color:var(--gold); opacity:.75; font-family:var(--font-mono); margin-bottom:8px; }
+  .dash-stat-row{ display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--text-secondary); padding:4px 0; }
+  .dash-stat-row b{ color:var(--text-primary); font-family:var(--font-mono); }
+  .dash-bar-track{ height:5px; background:rgba(200,168,78,0.08); border-radius:3px; overflow:hidden; margin-top:3px; }
+  .dash-bar-fill{ height:100%; background:var(--gold); border-radius:3px; }
+  .dash-project-item{ font-size:12px; color:var(--text-secondary); padding:5px 0; border-bottom:1px solid rgba(200,168,78,0.06); font-family:var(--font-mono); }
+  .dash-project-item:last-child{ border-bottom:none; }
+  .dash-schedule-item{ font-size:12px; color:var(--text-secondary); padding:5px 0; }
+  @media (max-width:900px){ .dash-grid{ grid-template-columns:1fr; } .dash-clock{ grid-column:1; } }
+
+  /* ---------- NEWS TICKER ---------- */
+  #cairo-ticker{
+    position:fixed; left:0; right:0; bottom:0; height:34px;
+    background:rgba(0,0,0,0.85); border-top:1px solid rgba(200,168,78,0.15);
+    display:none; align-items:center; overflow:hidden; z-index:35;
+    font-family:var(--font-mono); font-size:12px;
+  }
+  #cairo-ticker.visible{ display:flex; }
+  #cairo-ticker-track{ display:flex; white-space:nowrap; will-change:transform; animation:ticker-scroll 40s linear infinite; }
+  #cairo-ticker.paused #cairo-ticker-track{ animation-play-state:paused; }
+  @keyframes ticker-scroll{ 0%{ transform:translateX(0); } 100%{ transform:translateX(-50%); } }
+  .ticker-item{ padding:0 28px; color:var(--text-secondary); display:flex; align-items:center; gap:8px; }
+  .ticker-item.crisis{ color:var(--red); }
+  .ticker-item .dot{ color:var(--gold); opacity:.5; }
+
+  /* ---------- DEVICES PANEL ---------- */
+  .devices-uptime{ font-family:var(--font-mono); font-size:11px; color:var(--text-secondary); margin-top:10px; }
+
+  /* ---------- PROJECTS PANEL ---------- */
+  .project-row{ display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(200,168,78,0.06); font-size:13px; }
+  .project-row:last-child{ border-bottom:none; }
+  .project-name{ color:var(--text-primary); }
+  .project-modified{ font-family:var(--font-mono); font-size:11px; color:var(--text-secondary); }
+
+  /* ---------- BRIEFING PANEL ---------- */
+  .briefing-section{ margin-bottom:14px; }
+  .briefing-section:last-child{ margin-bottom:0; }
+  .briefing-label{ font-size:10px; text-transform:uppercase; letter-spacing:.1em; color:var(--gold); opacity:.7; font-family:var(--font-mono); margin-bottom:6px; }
+  .briefing-line{ font-size:13px; color:var(--text-secondary); line-height:1.5; padding:2px 0; }
+
+  /* ---------- CRISIS PANEL ---------- */
+  .panel-crisis{ border-color:rgba(194,75,62,0.5); }
+  .panel-crisis .panel-title{ color:var(--red); }
+  .crisis-item{ border-left:2px solid var(--red); padding-left:10px; margin-bottom:10px; }
+  .crisis-item:last-child{ margin-bottom:0; }
+  .crisis-empty{ font-size:13px; color:var(--text-secondary); }
+
+  /* ---------- AMBIENT PARTICLE FLOAT ---------- */
+  #cairo-ambient-particles{ position:absolute; inset:0; pointer-events:none; z-index:5; opacity:0; transition:opacity 1.2s var(--curve); }
+  #cairo-ambient-particles.visible{ opacity:1; }
+  .ambient-particle{ position:absolute; width:2px; height:2px; border-radius:50%; background:var(--gold); opacity:0; animation:particle-float linear infinite; }
+  @keyframes particle-float{
+    0%{ opacity:0; transform:translateY(0); }
+    10%{ opacity:.4; }
+    90%{ opacity:.2; }
+    100%{ opacity:0; transform:translateY(-120px); }
+  }
+
+  /* ---------- RECONNECTING BANNER ---------- */
+  #cairo-reconnect-banner{
+    position:fixed; top:16px; left:50%; transform:translateX(-50%);
+    font-family:var(--font-mono); font-size:11px; color:var(--amber);
+    background:rgba(10,10,10,0.85); border:1px solid rgba(217,138,43,0.3);
+    padding:6px 14px; border-radius:14px; z-index:998;
+    display:none; align-items:center; gap:8px;
+  }
+  #cairo-reconnect-banner.visible{ display:flex; }
+  #cairo-reconnect-banner .pulse-dot{ width:6px; height:6px; border-radius:50%; background:var(--amber); animation:ambient-breathe 1.2s ease-in-out infinite; }
 
   /* ---------- BACKGROUND INDICATOR (Layer 5) ---------- */
   #cairo-bg-indicator{
@@ -288,15 +408,18 @@
 <body>
 
 <div id="cairo-root">
+  <div id="cairo-ambient-particles"></div>
   <div id="cairo-ambient-pulse"></div>
   <div id="cairo-orb-wrap"><canvas id="cairo-orb-canvas" width="280" height="280"></canvas></div>
   <div id="cairo-panel-layer"></div>
   <div id="cairo-bg-indicator"><span class="shimmer" id="cairo-bg-indicator-text">Taking notes…</span></div>
   <div id="cairo-response-toast"></div>
+  <div id="cairo-ticker"><div id="cairo-ticker-track"></div></div>
 </div>
 
 <!-- Connection dot -->
 <div id="cairo-conn-dot"></div>
+<div id="cairo-reconnect-banner"><span class="pulse-dot"></span><span id="cairo-reconnect-text">Reconnecting…</span></div>
 
 <!-- Live input bar (for WebSocket bridge) -->
 <div id="cairo-live-input-wrap">
@@ -401,41 +524,43 @@
 
       let color = COLORS.gold;
       let baseOpacity = 1;
-      let ring1R = 80, ring2R = 110, ring1Speed = 8, ring2Speed = 14;
+      let ring1R = 80, ring2R = 110, ring3R = 135, ring1Speed = 8, ring2Speed = 14, ring3Speed = 22;
       let coreBase = 20, coreAmpRange = 0.3, coreCycle = 3000;
       let scale = 1, particleAlpha = 1, particleSize = 1;
+      let showRing3 = true, showDataStream = false;
 
       smoothedAmp = lerp(smoothedAmp, amplitude, 0.18);
 
       switch(state){
         case "idle": break;
         case "listening":
-          coreCycle = 1500; ring1Speed = 8/1.2; ring2Speed = 14/1.2; ring1R -= 10;
+          coreCycle = 1500; ring1Speed = 8/1.2; ring2Speed = 14/1.2; ring3Speed = 22/1.2; ring1R -= 10;
           break;
         case "processing":
-          ring2Speed = 7; coreCycle = 500;
+          ring2Speed = 7; ring3Speed = 18; coreCycle = 500; showDataStream = true;
           break;
         case "speaking":
           coreBase = lerp(20, 50, smoothedAmp);
           coreAmpRange = 0;
           break;
         case "taun":
-          color = COLORS.goldTaun; coreCycle = 4000; ring1Speed = 8/0.7; ring2Speed = 14/0.7;
-          ring1R += 15; ring2R += 15; particleSize = 1.8;
+          color = COLORS.goldTaun; coreCycle = 4000; ring1Speed = 8/0.7; ring2Speed = 14/0.7; ring3Speed = 22/0.7;
+          ring1R += 15; ring2R += 15; ring3R += 15; particleSize = 1.8;
           break;
         case "night":
           baseOpacity = 0.6; coreCycle = 5000; coreAmpRange = 0.15;
-          ring1Speed = 8/0.6; ring2Speed = 14/0.6;
+          ring1Speed = 8/0.6; ring2Speed = 14/0.6; ring3Speed = 22/0.6; showRing3 = false;
           break;
         case "lockdown":
-          ring1R *= 0.7; ring2R *= 0.7; ring1Speed = 8*0.6; ring2Speed = 14*0.6;
-          coreCycle = 1400; coreAmpRange = 0.2;
+          ring1R *= 0.7; ring2R *= 0.7; ring3R *= 0.7;
+          ring1Speed = 8*0.6; ring2Speed = 14*0.6; ring3Speed = 22*0.6;
+          coreCycle = 1400; coreAmpRange = 0.2; showRing3 = false;
           break;
         case "eyes_off":
-          baseOpacity = 0.4; scale = 0.85; particleAlpha = 0.3; coreAmpRange = 0.15;
+          baseOpacity = 0.4; scale = 0.85; particleAlpha = 0.3; coreAmpRange = 0.15; showRing3 = false;
           break;
         case "focus":
-          coreAmpRange = 0; coreBase = 22;
+          coreAmpRange = 0; coreBase = 22; showRing3 = false;
           break;
       }
 
@@ -464,6 +589,7 @@
 
       const ring1 = particles(state==="night"?8:14, ring1R, 1, ring1Speed, time);
       const ring2 = particles(state==="night"?6:10, ring2R, -1, ring2Speed, time);
+      const ring3 = showRing3 ? particles(6, ring3R, 1, ring3Speed, time) : [];
 
       ring1.forEach((p,i)=>{
         let a = particleAlpha * baseOpacity;
@@ -478,6 +604,20 @@
         if (state === "speaking") a = lerp(a*0.6, a, smoothedAmp);
         drawParticle(cx,cy, p.x*ring2R, p.y*ring2R, 2*particleSize, color, a);
       });
+      ring3.forEach((p)=>{
+        drawParticle(cx,cy, p.x*ring3R, p.y*ring3R, 1.5*particleSize, color, particleAlpha * baseOpacity * 0.55);
+      });
+
+      // Data stream particles during processing — small fast motes emanating outward
+      if (showDataStream){
+        const streamCount = 5;
+        for (let i = 0; i < streamCount; i++){
+          const angle = (i / streamCount) * Math.PI * 2 + (time / 1200) * Math.PI * 2;
+          const dist = ring2R * (0.4 + (((time * 0.7 + i * 400) % 1200) / 1200) * 0.85);
+          const alpha = (1 - dist / (ring2R * 1.3)) * 0.55 * particleAlpha;
+          if (alpha > 0) drawParticle(cx, cy, Math.cos(angle)*dist, Math.sin(angle)*dist, 1.2, color, alpha);
+        }
+      }
 
       ctx.restore();
     }
@@ -511,6 +651,65 @@
   })();
 
   /* ---------------------------------------------------------------------
+     AMBIENT IDLE PARTICLES — subtle gold float after 10s of no input
+     --------------------------------------------------------------------- */
+  const IdleParticles = (function(){
+    let container, lastActivity = performance.now(), timer = null, spawnTimer = null, active = false;
+
+    function spawnOne(){
+      if (!container) return;
+      const p = document.createElement('div');
+      p.className = 'ambient-particle';
+      p.style.left = (Math.random()*100) + '%';
+      p.style.bottom = (Math.random()*30) + '%';
+      p.style.animationDuration = (8 + Math.random()*6) + 's';
+      container.appendChild(p);
+      setTimeout(()=> p.remove(), 15000);
+    }
+
+    function start(){
+      if (active || REDUCED_MOTION) return;
+      active = true;
+      container.classList.add('visible');
+      spawnTimer = setInterval(spawnOne, 900);
+    }
+    function stop(){
+      if (!active) return;
+      active = false;
+      container.classList.remove('visible');
+      if (spawnTimer) clearInterval(spawnTimer);
+    }
+
+    function tick(){
+      if (performance.now() - lastActivity > 10000) start(); else stop();
+    }
+
+    return {
+      init(c){ container = c; timer = setInterval(tick, 1000); },
+      notifyActivity(){ lastActivity = performance.now(); stop(); }
+    };
+  })();
+
+  /* ---------------------------------------------------------------------
+     NEWS TICKER — bottom marquee, driven by the dashboard's news feed
+     --------------------------------------------------------------------- */
+  const Ticker = (function(){
+    let wrap, track;
+    function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+    return {
+      init(w,t){ wrap = w; track = t; },
+      update(items){
+        if (!wrap || !track) return;
+        if (!items || !items.length){ wrap.classList.remove('visible'); return; }
+        const html = items.map(it => `<span class="ticker-item${it.isCrisis?' crisis':''}">${it.isCrisis?'⚠ ':''}${esc(it.headline)}</span><span class="dot">•</span>`).join('');
+        track.innerHTML = html + html; // duplicate for seamless loop
+        wrap.classList.add('visible');
+      },
+      hide(){ if (wrap) wrap.classList.remove('visible'); }
+    };
+  })();
+
+  /* ---------------------------------------------------------------------
      PANEL ENGINE
      --------------------------------------------------------------------- */
   const PanelEngine = (function(){
@@ -520,29 +719,58 @@
     const NATURAL_SLOT = {
       news:'right', map:'center', schedule:'right', weather:'top',
       music:'bottom', taun:'right', focus:'fullscreen', financial:'center',
-      just_talking:null
+      dashboard:'center', devices:'left', projects:'left', briefing:'center',
+      crisis:'top', just_talking:null
     };
     const ENTRY_SOUND = {
       news:'panel_slide_in', map:'map_open', schedule:'panel_slide_in',
       weather:'panel_slide_in', music:'panel_slide_in', taun:'panel_slide_in',
-      focus:'focus_activate', financial:'data_cascade_start', just_talking:null
+      focus:'focus_activate', financial:'data_cascade_start',
+      dashboard:'panel_slide_in', devices:'data_cascade', projects:'panel_slide_in',
+      briefing:'data_cascade', crisis:'error', just_talking:null
     };
 
     function esc(s){ return (s===undefined||s===null) ? '' : String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+    function askBridge(text){
+      return `if(window.cairoBridge && window.cairoBridge.sendQuery){ window.cairoBridge.sendQuery('${text.replace(/'/g,"\\'")}'); }`;
+    }
+
+    function weatherIconSVG(condition){
+      const c = (condition||'').toLowerCase();
+      if (c.includes('rain') || c.includes('shower')){
+        return `<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="16" r="9" fill="none" stroke="var(--gold)" stroke-width="1.4" opacity=".7"/><line x1="14" y1="28" x2="12" y2="34" stroke="var(--gold)" stroke-width="1.6" stroke-linecap="round"><animate attributeName="y2" values="30;36;30" dur="1.4s" repeatCount="indefinite"/></line><line x1="20" y1="28" x2="18" y2="36" stroke="var(--gold)" stroke-width="1.6" stroke-linecap="round"><animate attributeName="y2" values="30;38;30" dur="1.4s" begin=".3s" repeatCount="indefinite"/></line><line x1="26" y1="28" x2="24" y2="34" stroke="var(--gold)" stroke-width="1.6" stroke-linecap="round"><animate attributeName="y2" values="30;36;30" dur="1.4s" begin=".6s" repeatCount="indefinite"/></line></svg>`;
+      }
+      if (c.includes('cloud') || c.includes('overcast') || c.includes('humidity')){
+        return `<svg viewBox="0 0 40 40" width="40" height="40"><ellipse cx="20" cy="22" rx="12" ry="8" fill="none" stroke="var(--gold)" stroke-width="1.4" opacity=".8"/><circle cx="14" cy="18" r="6" fill="none" stroke="var(--gold)" stroke-width="1.2" opacity=".5"/></svg>`;
+      }
+      if (c.includes('storm') || c.includes('thunder')){
+        return `<svg viewBox="0 0 40 40" width="40" height="40"><ellipse cx="20" cy="16" rx="11" ry="7" fill="none" stroke="var(--gold)" stroke-width="1.4" opacity=".7"/><polygon points="19,22 14,32 19,30 16,38 26,26 21,27 24,22" fill="var(--gold)" opacity=".85"><animate attributeName="opacity" values=".3;1;.3" dur="1.6s" repeatCount="indefinite"/></polygon></svg>`;
+      }
+      return `<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="7" fill="var(--gold)" opacity=".85"/>${[0,45,90,135,180,225,270,315].map(a=>`<line x1="20" y1="20" x2="${20+13*Math.cos(a*Math.PI/180)}" y2="${20+13*Math.sin(a*Math.PI/180)}" stroke="var(--gold)" stroke-width="1.4" stroke-linecap="round" opacity=".6"/>`).join('')}<animateTransform attributeName="transform" type="rotate" from="0 20 20" to="360 20 20" dur="20s" repeatCount="indefinite"/></svg>`;
+    }
+
+    function newsCardHTML(it){
+      const crisis = !!it.isCrisis;
+      return `
+        <div class="news-card${crisis ? ' crisis' : ''}">
+          <div class="news-source">${crisis ? '<span class="news-warn-icon">⚠</span>' : ''}${esc(it.source)}</div>
+          <div class="news-headline">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none">${esc(it.headline)}</a>` : esc(it.headline)}</div>
+          <div class="news-summary">${esc(it.summary)}</div>
+          <div class="news-time">${esc(it.time)}</div>
+        </div>`;
+    }
 
     function buildBody(def){
       const d = def.data || {};
       switch(def.type){
         case 'news': {
           const items = d.items || [{source:'—',headline:'No data provided',summary:'',time:''}];
-          return `<div class="panel-eyebrow">News</div>` +
-            items.map(it => `
-              <div class="news-card">
-                <div class="news-source">${esc(it.source)}</div>
-                <div class="news-headline">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none">${esc(it.headline)}</a>` : esc(it.headline)}</div>
-                <div class="news-summary">${esc(it.summary)}</div>
-                <div class="news-time">${esc(it.time)}</div>
-              </div>`).join('');
+          const activeCat = d.category || 'world';
+          const tabs = [['world','World'],['tech','Tech'],['local','Local'],['crisis','Crisis']];
+          return `<div class="panel-eyebrow">News</div>
+            <div class="news-tabs">${tabs.map(([key,label])=>`<button class="news-tab${key===activeCat?' active':''}" onclick="${askBridge('show '+key+' news')}">${label}</button>`).join('')}</div>` +
+            items.map(newsCardHTML).join('');
         }
         case 'map': {
           const region = esc(d.region || 'unknown region');
@@ -550,6 +778,7 @@
           return `
             <div class="map-canvas-wrap" id="map-canvas-${def._id}">
               ${d.mapUrl ? `<iframe title="${region} map" src="${esc(d.mapUrl)}" loading="lazy"></iframe>` : ''}
+              ${d.isCrisis ? `<div class="map-crisis-dot">Active alert</div>` : ''}
               <div class="map-region-label">${region.toUpperCase()}</div>
             </div>
             <div class="map-chip-row">${stats.map(s=>`<span class="map-chip">${esc(s)}</span>`).join('')}</div>`;
@@ -569,8 +798,8 @@
         case 'weather': {
           return `
             <div class="weather-location">${esc(d.location||'')}</div>
-            <div class="weather-temp">${esc(d.temp ?? '--')}°</div>
-            <div class="weather-cond">${esc(d.condition||'')}</div>
+            <div class="weather-row">${weatherIconSVG(d.condition)}<div><div class="weather-temp">${esc(d.temp ?? '--')}°</div><div class="weather-cond">${esc(d.condition||'')}</div></div></div>
+            <div class="weather-meta">${d.feelsLike!==undefined?`<span>Feels like <b>${esc(d.feelsLike)}°</b></span>`:''}${d.uvIndex!==undefined?`<span>UV <b>${esc(d.uvIndex)}</b></span>`:''}</div>
             <div class="weather-hourly">${(d.hourly||[]).map(h=>`<div class="weather-hour">${esc(h.time)}<b>${esc(h.temp)}°</b></div>`).join('')}</div>`;
         }
         case 'music': {
@@ -579,7 +808,10 @@
         case 'taun': {
           return `
             <div class="panel-title">Taun</div>
+            <div class="taun-photo-placeholder">No photo yet</div>
+            ${d.feedCountdown ? `<div class="taun-feed-timer">${esc(d.feedCountdown)}</div><div class="panel-sub" style="margin-bottom:8px">Until next feeding</div>` : ''}
             <div class="taun-last-fed">Last fed: ${esc(d.lastFed||'—')}</div>
+            ${d.health ? Object.entries(d.health).map(([k,v])=>`<div class="taun-health-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') : ''}
             ${(d.logs||[]).map(l=>`<div class="taun-entry">${esc(l.date)} — ${esc(l.note)}</div>`).join('')}`;
         }
         case 'focus': {
@@ -591,19 +823,136 @@
         case 'financial': {
           const rows = d.categories || [];
           const max = Math.max(1, ...rows.map(r=>r.amount||0));
+          const total = rows.reduce((s,r)=>s+(r.amount||0),0) || 1;
           return `
             <span class="local-only-badge">LOCAL ONLY</span>
             <div class="panel-eyebrow">This month</div>
             <div class="financial-total">${esc(d.total||'—')}</div>
+            <div class="fin-chart">${rows.map(r=>`<div class="fin-chart-bar" style="height:${Math.max(4,(r.amount/max*100)||0)}%" title="${esc(r.label)}"></div>`).join('')}</div>
             ${rows.map(r=>`
               <div class="fin-row">
                 <div class="fin-label">${esc(r.label)}</div>
                 <div class="fin-bar-track"><div class="fin-bar-fill" style="width:${(r.amount/max*100)||0}%"></div></div>
+                <div class="fin-pct">${Math.round((r.amount||0)/total*100)}%</div>
                 <div class="fin-amount">${esc(r.amount)}</div>
               </div>`).join('')}`;
         }
+        case 'devices': {
+          const bar = (label,used,total,unit) => (used==null||total==null) ? `<div class="dash-stat-row"><span>${label}</span><b>—</b></div>` :
+            `<div class="dash-stat-row"><span>${label}</span><b>${used}${unit} / ${total}${unit}</b></div><div class="dash-bar-track"><div class="dash-bar-fill" style="width:${Math.min(100,(used/total*100))}%"></div></div>`;
+          return `
+            <div class="panel-title">Device Stats</div>
+            <div class="dash-stat-row"><span>CPU</span><b>${d.cpu!=null?d.cpu+'%':'—'}</b></div>
+            <div class="dash-bar-track"><div class="dash-bar-fill" style="width:${d.cpu||0}%"></div></div>
+            ${bar('RAM', d.ramUsed, d.ramTotal, 'GB')}
+            ${bar('Storage', (d.storageTotal!=null&&d.storageFree!=null)?(d.storageTotal-d.storageFree).toFixed(1):null, d.storageTotal, 'GB')}
+            <div class="dash-stat-row"><span>PC Battery</span><b>${d.pcBattery!=null?d.pcBattery+'%':'—'}</b></div>
+            <div class="dash-stat-row"><span>Phone Battery</span><b>${d.phoneBattery!=null?d.phoneBattery+'%':'—'}</b></div>
+            <div class="dash-stat-row"><span>Network</span><b>${esc(d.networkStatus||'—')}</b></div>
+            <div class="devices-uptime">Uptime: ${esc(d.uptime||'—')}</div>`;
+        }
+        case 'projects': {
+          const projects = d.projects || [];
+          return `<div class="panel-title">Projects</div>` +
+            (projects.length ? projects.map(p=>`
+              <div class="project-row"><span class="project-name">${esc(p.name)}</span><span class="project-modified">${esc(p.modified||'')}</span></div>`).join('')
+              : `<div class="panel-sub">No project folders found.</div>`);
+        }
+        case 'briefing': {
+          const w = d.weather || {};
+          const headlines = d.headlines || [];
+          const schedule = d.schedule || [];
+          return `
+            <div class="panel-title">Morning Briefing</div>
+            <div class="briefing-section">
+              <div class="briefing-label">Weather</div>
+              <div class="briefing-line">${esc(w.location||'')} — ${esc(w.temp ?? '--')}°, ${esc(w.condition||'')}</div>
+            </div>
+            <div class="briefing-section">
+              <div class="briefing-label">Top Headlines</div>
+              ${headlines.map(h=>`<div class="briefing-line">${esc(h.headline)}</div>`).join('') || '<div class="briefing-line">Nothing urgent, boss.</div>'}
+            </div>
+            <div class="briefing-section">
+              <div class="briefing-label">Schedule</div>
+              ${schedule.map(s=>`<div class="briefing-line">${esc(s.time)} — ${esc(s.title)}</div>`).join('')}
+            </div>
+            <div class="briefing-section">
+              <div class="briefing-label">Taun</div>
+              <div class="briefing-line">${esc(d.taunStatus||'—')}</div>
+            </div>
+            <div class="briefing-section">
+              <div class="briefing-label">Worth Knowing</div>
+              <div class="briefing-line">${esc(d.worthKnowing||'—')}</div>
+            </div>`;
+        }
+        case 'crisis': {
+          const items = d.items || [];
+          return `
+            <div class="panel-title">Crisis Watch</div>` +
+            (items.length ? items.map(it=>`
+              <div class="crisis-item">
+                <div class="news-source">${esc(it.source)}</div>
+                <div class="news-headline">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none">${esc(it.headline)}</a>` : esc(it.headline)}</div>
+                <div class="news-time">${esc(it.time)}</div>
+              </div>`).join('') : `<div class="crisis-empty">No active alerts, boss.</div>`);
+        }
+        case 'dashboard': {
+          const dev = d.devices || {};
+          const w = d.weather || {};
+          const schedule = d.schedule || [];
+          const projects = d.projects || [];
+          const news = d.news || [];
+          return `
+            <div class="dash-grid">
+              <div class="dash-col-left">
+                <div class="dash-card">
+                  <div class="dash-card-title">Device Stats</div>
+                  <div class="dash-stat-row"><span>CPU</span><b>${dev.cpu!=null?dev.cpu+'%':'—'}</b></div>
+                  <div class="dash-bar-track"><div class="dash-bar-fill" style="width:${dev.cpu||0}%"></div></div>
+                  <div class="dash-stat-row"><span>RAM</span><b>${dev.ramUsed!=null?dev.ramUsed+' / '+dev.ramTotal+'GB':'—'}</b></div>
+                  <div class="dash-bar-track"><div class="dash-bar-fill" style="width:${dev.ramTotal?Math.min(100,dev.ramUsed/dev.ramTotal*100):0}%"></div></div>
+                  <div class="dash-stat-row"><span>PC Battery</span><b>${dev.pcBattery!=null?dev.pcBattery+'%':'—'}</b></div>
+                  <div class="dash-stat-row"><span>Phone Battery</span><b>${dev.phoneBattery!=null?dev.phoneBattery+'%':'—'}</b></div>
+                </div>
+              </div>
+              <div class="dash-clock">
+                <div class="dash-clock-time" id="dash-clock-time">--:--</div>
+                <div class="dash-clock-date" id="dash-clock-date">—</div>
+              </div>
+              <div class="dash-col-right">
+                <div class="dash-card">
+                  <div class="dash-card-title">Weather</div>
+                  <div class="dash-stat-row"><span>${esc(w.location||'')}</span><b>${esc(w.temp ?? '--')}°</b></div>
+                  <div class="briefing-line">${esc(w.condition||'')}</div>
+                </div>
+                <div class="dash-card">
+                  <div class="dash-card-title">Today</div>
+                  ${schedule.map(s=>`<div class="dash-schedule-item">${esc(s.time)} — ${esc(s.title)}</div>`).join('') || '<div class="dash-schedule-item">Nothing scheduled.</div>'}
+                </div>
+                <div class="dash-card">
+                  <div class="dash-card-title">Recent Projects</div>
+                  ${projects.slice(0,4).map(p=>`<div class="dash-project-item">${esc(p.name)}</div>`).join('') || '<div class="dash-project-item">None found.</div>'}
+                </div>
+              </div>
+            </div>`;
+        }
         default: return '';
       }
+    }
+
+    const SKELETON_HTML = `<div class="panel-skeleton"><div class="skeleton-line w40"></div><div class="skeleton-line w80"></div><div class="skeleton-line w60"></div></div>`;
+
+    function startDashboardClock(el){
+      function tick(){
+        const timeEl = el.querySelector('#dash-clock-time');
+        const dateEl = el.querySelector('#dash-clock-date');
+        if (!timeEl){ clearInterval(el._clockTimer); return; }
+        const now = new Date();
+        timeEl.textContent = now.toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' });
+        dateEl.textContent = now.toLocaleDateString([], { weekday:'long', month:'long', day:'numeric' });
+      }
+      tick();
+      el._clockTimer = setInterval(tick, 1000);
     }
 
     function render(def){
@@ -611,15 +960,30 @@
       const el = document.createElement('div');
       def._id = def.type + '-' + Math.random().toString(36).slice(2,8);
       el.id = 'panel-' + def._id;
-      el.className = `cairo-panel panel-${def.type} slot-${slot} enter`;
+      const isHighPriority = (def.priority || 0) >= 10;
+      el.className = `cairo-panel panel-${def.type} slot-${slot} enter active-glow${isHighPriority ? ' priority-high' : ''}`;
       el.dataset.slot = slot;
       el.dataset.type = def.type;
       el.style.zIndex = 30 + (def.priority || 1);
-      el.innerHTML = `<button class="panel-close" aria-label="Dismiss">✕</button>` + buildBody(def);
-      el.querySelector('.panel-close').addEventListener('click', () => {
-        SoundBus.emit('shutdown');
-        dismiss(def.type);
-      });
+
+      const hasData = def.data && !def.data._placeholder && !def.data._error;
+      const bodyHTML = def.data && def.data._error
+        ? `<div class="panel-error"><div class="panel-error-text">Service unavailable</div><button class="panel-error-retry" onclick="${askBridge(def._retryText || 'refresh')}">Retry</button></div>`
+        : (hasData ? buildBody(def) : SKELETON_HTML);
+      el.innerHTML = `<button class="panel-close" aria-label="Dismiss">✕</button>` + bodyHTML;
+
+      // If we started with a skeleton (no data yet) but data actually is there,
+      // give it a brief physical "settle-in" beat before revealing real content.
+      if (hasData && !REDUCED_MOTION){
+        el.innerHTML = `<button class="panel-close" aria-label="Dismiss">✕</button>` + SKELETON_HTML;
+        setTimeout(()=>{
+          el.innerHTML = `<button class="panel-close" aria-label="Dismiss">✕</button>` + bodyHTML;
+          wireCloseButton(el, def);
+          if (def.type === 'dashboard') startDashboardClock(el);
+        }, 260);
+      }
+
+      wireCloseButton(el, def);
       layer.appendChild(el);
 
       if (!REDUCED_MOTION){
@@ -633,6 +997,7 @@
       } else {
         el.style.transition = 'opacity .15s linear';
         requestAnimationFrame(()=>{ el.style.opacity = '1'; });
+        if (def.type === 'dashboard') startDashboardClock(el);
       }
 
       const sound = ENTRY_SOUND[def.type];
@@ -648,9 +1013,20 @@
       return el;
     }
 
+    function wireCloseButton(el, def){
+      const btn = el.querySelector('.panel-close');
+      if (!btn || btn._wired) return;
+      btn._wired = true;
+      btn.addEventListener('click', () => {
+        SoundBus.emit('shutdown');
+        dismiss(def.type);
+      });
+    }
+
     function dismiss(type){
       const el = mounted[type];
       if (!el) return;
+      if (el._clockTimer) clearInterval(el._clockTimer);
       el.classList.add('exit');
       el.style.transform = (el.dataset.slot === 'center') ? 'translate(-50%,-50%) scale(.97)' : 'scale(.97)';
       setTimeout(()=>{ el.remove(); }, REDUCED_MOTION ? 150 : 350);
@@ -702,16 +1078,39 @@
       responseToast = document.getElementById('cairo-response-toast');
       Orb.init(document.getElementById('cairo-orb-canvas'));
       PanelEngine.init(document.getElementById('cairo-panel-layer'));
+      Ticker.init(document.getElementById('cairo-ticker'), document.getElementById('cairo-ticker-track'));
+
+      // Clicking the dark background (outside any panel/control) dismisses all panels
+      document.addEventListener('click', (e) => {
+        if (e.target.closest('.cairo-panel') || e.target.closest('#cairo-live-input-wrap') ||
+            e.target.closest('#cairo-dev-harness') || e.target.closest('#cairo-orb-wrap')) return;
+        PanelEngine.dismissAll();
+        applyOrbPosition(0);
+      });
+
+      IdleParticles.init(document.getElementById('cairo-ambient-particles'));
     },
 
     updateState(state){
       lastState = state;
+      IdleParticles.notifyActivity();
       const orbState = state.orbState || 'idle';
       Orb.setState(orbState);
       if (orbState === 'ghost'){ Orb.pause(); } else { Orb.resume(); }
 
       const panelCount = PanelEngine.sync(state.activePanels);
       applyOrbPosition(panelCount);
+
+      // Drive the news ticker from whatever panel has news items
+      const tickerSource = (state.activePanels || []).find(p => p.type === 'dashboard' || p.type === 'news');
+      if (tickerSource) {
+        const items = tickerSource.type === 'dashboard'
+          ? (tickerSource.data && tickerSource.data.news)
+          : (tickerSource.data && tickerSource.data.items);
+        if (items && items.length) Ticker.update(items); else Ticker.hide();
+      } else {
+        Ticker.hide();
+      }
 
       ambientPulse.classList.toggle('visible', !!state.ambientPulseVisible && orbState !== 'ghost');
       ambientPulse.classList.toggle('night', orbState === 'night');
@@ -750,6 +1149,8 @@
       PanelEngine.dismissAll();
       applyOrbPosition(0);
     },
+
+    notifyActivity(){ IdleParticles.notifyActivity(); },
 
     destroy(){ Orb.destroy(); PanelEngine.dismissAll(); }
   };
@@ -815,6 +1216,9 @@
     const WS_URL = "ws://localhost:8765";
     let ws = null;
     let reconnectTimer = null;
+    let reconnectAttempts = 0;
+    const reconnectBanner = document.getElementById("cairo-reconnect-banner");
+    const reconnectText = document.getElementById("cairo-reconnect-text");
 
     const inputWrap = document.getElementById("cairo-live-input-wrap");
     const field = document.getElementById("cairo-live-input-field");
@@ -916,6 +1320,8 @@
       ws.onopen = () => {
         console.log("[bridge] ✓ Connected");
         connDot.className = "connected";
+        reconnectAttempts = 0;
+        reconnectBanner.classList.remove("visible");
         if (reconnectTimer){ clearTimeout(reconnectTimer); reconnectTimer = null; }
       };
 
@@ -951,16 +1357,39 @@
     function scheduleReconnect(){
       if (reconnectTimer) return;
       connDot.className = "disconnected";
+      reconnectAttempts++;
+      reconnectBanner.classList.add("visible");
+      reconnectText.textContent = reconnectAttempts > 1 ? "Offline — running locally" : "Reconnecting…";
       reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 3000);
     }
 
-    // Keyboard: type anywhere to open input, Esc to close, Enter to send
+    // Keyboard shortcuts: D dashboard, N news, M map, W weather, B briefing,
+    // Esc dismiss all, Space toggle mic. Falls through to "type anywhere" input.
+    const SHORTCUT_QUERIES = {
+      d: "show dashboard", n: "show news", m: "show map",
+      w: "show weather", b: "give me a briefing",
+    };
     document.addEventListener("keydown", (e) => {
+      if (window.cairoUI) window.cairoUI.notifyActivity();
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "BUTTON") return;
-      if (e.key === "Escape"){ stopListening(); hideInput(); return; }
+      if (e.key === "Escape"){
+        stopListening(); hideInput();
+        if (window.cairoUI) window.cairoUI.dismissAllPanels();
+        return;
+      }
       if (e.key === "`" && DEV_MODE){  // backtick toggles dev harness in explicit dev mode only
         const h = document.getElementById("cairo-dev-harness");
         h.classList.toggle("visible");
+        return;
+      }
+      if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey){
+        e.preventDefault();
+        isListening ? stopListening() : startListening();
+        return;
+      }
+      const lower = e.key.toLowerCase();
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && SHORTCUT_QUERIES[lower]){
+        sendQuery(SHORTCUT_QUERIES[lower]);
         return;
       }
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey){
@@ -1005,14 +1434,46 @@
       voiceAmplitude:0, currentTime:new Date().toISOString()
     });
 
-   // Procedural Sci-Fi Sound Synthesizer
-    // Enhanced Procedural Sci-Fi Sound Synthesizer
-    // High-Fidelity Cinematic Sound Synthesizer
+   // ── Cinematic Sound Synthesizer ──────────────────────────────────────
     let audioCtx = null;
     
     function initAudio() {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
     }
+
+    // Warm lowpass wrapper factory
+    function mkChain(destCtx){
+      const gain = destCtx.createGain();
+      const lpf = destCtx.createBiquadFilter();
+      lpf.type = 'lowpass';
+      lpf.frequency.value = 1800;
+      lpf.Q.value = 0.6;
+      gain.connect(lpf);
+      lpf.connect(destCtx.destination);
+      return { gain, lpf };
+    }
+
+    // Burst of 7 random high-freq ticks for data cascade
+    function playCascade(ctx, n){
+      for (let i = 0; i < n; i++){
+        setTimeout(()=>{
+          const t = ctx.currentTime;
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          const f = ctx.createBiquadFilter();
+          f.type = 'bandpass'; f.frequency.value = 850 + Math.random()*450; f.Q.value = 0.8;
+          o.type = 'triangle';
+          o.frequency.value = 800 + Math.random()*400;
+          o.connect(f); f.connect(g); g.connect(ctx.destination);
+          g.gain.setValueAtTime(0.022, t);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
+          o.start(t); o.stop(t + 0.025);
+        }, i * 38 + Math.random()*12);
+      }
+    }
+
+    let processingHum = null;
 
     cairoUI.onSoundTrigger(evt => {
       console.log('[sound]', evt.trigger);
@@ -1020,89 +1481,142 @@
       if (!audioCtx) return;
 
       const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      const filter = audioCtx.createBiquadFilter();
-      
-      // Route: Oscillator -> Lowpass Filter -> Gain Envelope -> Speakers
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(audioCtx.destination);
-      
-      // Warm lowpass filter to remove harsh "farty" overtones
-      filter.type = 'lowpass';
 
       switch(evt.trigger) {
+
+        // ── WAKE / IRIS OPEN ────────────────────────────────────────────
+        case 'wake':
+        case 'focus_activate': {
+          // Deep mechanical iris: low freq sweep 80 → 200 Hz, slight harmonics, 0.65s
+          const { gain } = mkChain(audioCtx);
+          const o1 = audioCtx.createOscillator();
+          const o2 = audioCtx.createOscillator();
+          o1.type = 'sawtooth'; o2.type = 'sine';
+          o1.frequency.setValueAtTime(80, now); o1.frequency.exponentialRampToValueAtTime(200, now + 0.62);
+          o2.frequency.setValueAtTime(82, now); o2.frequency.exponentialRampToValueAtTime(204, now + 0.62);
+          gain.gain.setValueAtTime(0.0, now);
+          gain.gain.linearRampToValueAtTime(0.16, now + 0.12);
+          gain.gain.setValueAtTime(0.16, now + 0.50);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+          o1.connect(gain); o2.connect(gain);
+          o1.start(now); o2.start(now); o1.stop(now+0.66); o2.stop(now+0.66);
+          break;
+        }
+
+        // ── PANEL SLIDE (mechanical click-settle) ───────────────────────
         case 'map_open':
-        case 'panel_slide_in':
-          // Deep, elegant mechanical/holographic canopy sweep
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(140, now);
-          osc.frequency.exponentialRampToValueAtTime(280, now + 0.4);
-          filter.frequency.setValueAtTime(450, now);
-          gain.gain.setValueAtTime(0.18, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
-          osc.start(now);
-          osc.stop(now + 0.4);
+        case 'panel_slide_in': {
+          const { gain } = mkChain(audioCtx);
+          const o = audioCtx.createOscillator();
+          o.type = 'sine';
+          o.frequency.setValueAtTime(145, now); o.frequency.exponentialRampToValueAtTime(290, now + 0.38);
+          gain.gain.setValueAtTime(0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+          o.connect(gain); o.start(now); o.stop(now + 0.4);
+          // Precision click settle at end
+          setTimeout(()=>{
+            const t = audioCtx.currentTime;
+            const oc = audioCtx.createOscillator(); const gc = audioCtx.createGain();
+            oc.type = 'sine'; oc.frequency.value = 620;
+            gc.gain.setValueAtTime(0.06, t); gc.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+            oc.connect(gc); gc.connect(audioCtx.destination);
+            oc.start(t); oc.stop(t + 0.12);
+          }, 300);
           break;
+        }
 
-        case 'map_zoom':
-          // Smooth holographic telemetry focus
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(320, now);
-          osc.frequency.exponentialRampToValueAtTime(580, now + 0.25);
-          filter.frequency.setValueAtTime(700, now);
-          gain.gain.setValueAtTime(0.08, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-          osc.start(now);
-          osc.stop(now + 0.25);
+        // ── MAP LENS FOCUS ───────────────────────────────────────────────
+        case 'map_zoom': {
+          const { gain } = mkChain(audioCtx);
+          const o = audioCtx.createOscillator();
+          o.type = 'sine';
+          o.frequency.setValueAtTime(300, now); o.frequency.exponentialRampToValueAtTime(600, now + 0.28);
+          gain.gain.setValueAtTime(0.07, now); gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+          o.connect(gain); o.start(now); o.stop(now + 0.3);
           break;
+        }
 
-        case 'map_highlight':
-          // Crisp, pristine tactical submarine/sonar radar ping
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(950, now);
-          filter.frequency.setValueAtTime(1200, now);
-          gain.gain.setValueAtTime(0.12, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-          osc.start(now);
-          osc.stop(now + 0.6);
+        // ── SONAR PING ───────────────────────────────────────────────────
+        case 'map_highlight': {
+          const { gain } = mkChain(audioCtx);
+          const o = audioCtx.createOscillator();
+          o.type = 'sine'; o.frequency.value = 950;
+          gain.gain.setValueAtTime(0.11, now); gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+          o.connect(gain); o.start(now); o.stop(now + 0.65);
           break;
+        }
 
+        // ── DATA CASCADE (burst) ─────────────────────────────────────────
         case 'data_cascade':
-        case 'frame_update':
-          // Microscopic, soft textured digital bits
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(900 + Math.random() * 300, now);
-          filter.frequency.setValueAtTime(1000, now);
-          gain.gain.setValueAtTime(0.02, now);
-          gain.gain.linearRampToValueAtTime(0, now + 0.04);
-          osc.start(now);
-          osc.stop(now + 0.04);
+        case 'data_cascade_start':
+        case 'frame_update': {
+          playCascade(audioCtx, 7);
           break;
+        }
 
+        case 'data_cascade_end': {
+          playCascade(audioCtx, 4);
+          break;
+        }
+
+        // ── PROCESSING HUM ───────────────────────────────────────────────
+        case 'processing_start': {
+          if (processingHum) { processingHum.stop(); processingHum = null; }
+          const o = audioCtx.createOscillator();
+          const lfo = audioCtx.createOscillator();
+          const lfoGain = audioCtx.createGain();
+          const g = audioCtx.createGain();
+          const f = audioCtx.createBiquadFilter();
+          f.type = 'lowpass'; f.frequency.value = 500;
+          o.type = 'sine'; o.frequency.value = 92;
+          lfo.type = 'sine'; lfo.frequency.value = 3.2;
+          lfoGain.gain.value = 0.02;
+          lfo.connect(lfoGain); lfoGain.connect(g.gain);
+          o.connect(f); f.connect(g); g.connect(audioCtx.destination);
+          g.gain.setValueAtTime(0.07, now);
+          o.start(now); lfo.start(now);
+          processingHum = { stop(){ o.stop(); lfo.stop(); } };
+          break;
+        }
+
+        case 'processing_end': {
+          if (processingHum) { processingHum.stop(); processingHum = null; }
+          break;
+        }
+
+        // ── GHOST MODE / POWER DOWN ──────────────────────────────────────
+        case 'shutdown':
+        case 'ghost_activate': {
+          const { gain } = mkChain(audioCtx);
+          const o = audioCtx.createOscillator();
+          o.type = 'sawtooth';
+          o.frequency.setValueAtTime(400, now); o.frequency.exponentialRampToValueAtTime(60, now + 0.8);
+          gain.gain.setValueAtTime(0.13, now); gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.82);
+          o.connect(gain); o.start(now); o.stop(now + 0.85);
+          break;
+        }
+
+        // ── ERROR / ALERT ────────────────────────────────────────────────
+        case 'error': {
+          const { gain } = mkChain(audioCtx);
+          const o = audioCtx.createOscillator();
+          o.type = 'sine'; o.frequency.value = 120;
+          gain.gain.setValueAtTime(0.09, now); gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+          o.connect(gain); o.start(now); o.stop(now + 0.32);
+          break;
+        }
+
+        // ── UI CLICK (state_change, click, default) ──────────────────────
         case 'state_change':
         case 'click':
-          // High-tech executive double-chirp chime
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(750, now);
-          osc.frequency.setValueAtTime(1500, now + 0.04);
-          filter.frequency.setValueAtTime(2000, now);
-          gain.gain.setValueAtTime(0.05, now);
-          gain.gain.linearRampToValueAtTime(0, now + 0.1);
-          osc.start(now);
-          osc.stop(now + 0.1);
+        default: {
+          const { gain } = mkChain(audioCtx);
+          const o = audioCtx.createOscillator();
+          o.type = 'sine'; o.frequency.setValueAtTime(720, now); o.frequency.setValueAtTime(1400, now + 0.035);
+          gain.gain.setValueAtTime(0.045, now); gain.gain.linearRampToValueAtTime(0, now + 0.09);
+          o.connect(gain); o.start(now); o.stop(now + 0.1);
           break;
-          
-        default:
-          // Low, non-intrusive UI element click
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(600, now);
-          filter.frequency.setValueAtTime(800, now);
-          gain.gain.setValueAtTime(0.04, now);
-          gain.gain.linearRampToValueAtTime(0, now + 0.03);
-          osc.start(now);
-          osc.stop(now + 0.03);
+        }
       }
     });
     

@@ -1,0 +1,11 @@
+# Ignore media and data archives
+*.mp4
+*.png
+*.jpg
+*.mov
+
+# Ignore environments and caches
+.venv/
+env/
+__pycache__/
+.git/

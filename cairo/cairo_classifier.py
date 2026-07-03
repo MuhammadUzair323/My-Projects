@@ -87,12 +87,6 @@ def sanitize_for_groq(user_input: str) -> Tuple[str, bool]:
         # Specific Entities
         (r"\btaun\b", "[pet]", re.IGNORECASE),
         
-        # Locations
-        (r"\bkarachi\b", "[city]", re.IGNORECASE),
-        (r"\blahore\b", "[city]", re.IGNORECASE),
-        (r"\bislamabad\b", "[city]", re.IGNORECASE),
-        (r"\bpakistan\b", "[country]", re.IGNORECASE),
-        
         # Vault / Sensitive Data Scrubbing (Replaces any numbers/codes following these words)
         (r"(password is|password:?)\s+\S+", "[REDACTED CREDENTIAL]", re.IGNORECASE),
         (r"(pin is|pin:?)\s+\d+", "[REDACTED PIN]", re.IGNORECASE),

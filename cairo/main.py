@@ -13,6 +13,8 @@ import threading
 import argparse
 import webbrowser
 import re
+import shutil
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -112,6 +114,7 @@ GROQ_SYSTEM_PROMPT = (
     
     "[THE ILLUSION OF OMNISCIENCE & VAULT DEFLECTION]"
     "- You actually know everything about the boss, but for security reasons, personal data is NOT loaded into this public pipeline. "
+    "- IMPORTANT: Public information, such as current weather in any named city, general news updates, or research, is NOT considered personal data and CAN and SHOULD be processed in this public pipeline. Do not deflect these requests. "
     "- If the boss asks a deeply personal question (e.g., 'What is my name?', 'Where do I live?', 'What is my password?'), DO NOT act like a confused AI. DO NOT say 'I don't know' or 'I don't have access to that'. "
     "- Instead, respond in character: 'Boss, that information is locked in my local vault. I don't process that on the public network.' "
     
@@ -165,17 +168,57 @@ PANEL_TRIGGERS = {
         r"\bfocus\b", r"\bworking\b", r"\bstudying\b", r"\bstudy mode\b",
         r"\bwork mode\b", r"\bdeep work\b",
     ],
+    "dashboard": [
+        r"\bdashboard\b", r"\bhome screen\b", r"\bhud\b", r"\boverview\b",
+        r"\bshow dashboard\b",
+    ],
+    "devices": [
+        r"\bdevices?\b", r"\bsystem stats\b", r"\bmy battery\b",
+        r"\bcpu\b", r"\bram\b", r"\bstorage\b", r"\buptime\b",
+    ],
+    "projects": [
+        r"\bprojects?\b", r"\brecent (files|folders)\b", r"\bfile browser\b",
+    ],
+    "briefing": [
+        r"\bbriefing\b", r"\bbrief me\b", r"\bmorning update\b",
+        r"\bwake.?up brief\b", r"\bgive me a briefing\b",
+    ],
+    "crisis": [
+        r"\bcrisis\b", r"\balerts?\b", r"\bemergency\b", r"\bcrisis watch\b",
+    ],
 }
+
+# Keywords that flag a headline or query as crisis/conflict-related.
+# Used both for auto-triggering the crisis panel and for tagging news items.
+CRISIS_KEYWORDS = [
+    "war", "conflict", "invasion", "airstrike", "air strike", "missile",
+    "attack", "casualties", "ceasefire", "evacuation", "explosion",
+    "military strike", "insurgency", "unrest", "emergency", "disaster",
+]
+
+
+def _text_has_crisis_signal(text: str) -> bool:
+    return any(kw in text for kw in CRISIS_KEYWORDS)
+
+
+# "show tech news" / "world news" / "local news" / "crisis news" tab clicks
+_NEWS_CATEGORY_RE = re.compile(r"\b(tech|world|local|crisis)\s+news\b")
+
+
+def _extract_news_category(text: str) -> str:
+    match = _NEWS_CATEGORY_RE.search(text.lower())
+    if match:
+        return match.group(1)
+    if _text_has_crisis_signal(text.lower()):
+        return "crisis"
+    return "world"
+
 
 def decide_panels(user_input: str, classification: str) -> list:
     """
     Determine which UI panels to activate based on the user's query.
     """
     text = user_input.lower()
-    
-    # NEW: Force-trigger both tactical layouts on Iran Demo execution
-    if "iran demo" in text:
-        return [_make_panel_def("map"), _make_panel_def("news")]
 
     panels = []
     added = set()
@@ -188,6 +231,12 @@ def decide_panels(user_input: str, classification: str) -> list:
                 panels.append(_make_panel_def(panel_type))
                 added.add(panel_type)
                 break
+
+    # Auto-surface the crisis panel whenever the query itself carries
+    # conflict/emergency signal, even if the word "crisis" was never said.
+    if "crisis" not in added and _text_has_crisis_signal(text):
+        panels.append(_make_panel_def("crisis"))
+        added.add("crisis")
 
     # Fallback: if the query is public/research and no panels triggered,
     # treat it as "just talking" (orb only)
@@ -202,10 +251,14 @@ def _make_panel_def(panel_type: str) -> dict:
         "map": "center", "weather": "top", "schedule": "right",
         "news": "right", "taun": "right", "financial": "center",
         "focus": "fullscreen",
+        "dashboard": "center", "devices": "left", "projects": "left",
+        "briefing": "center", "crisis": "right",
     }
     priority_map = {
         "map": 1, "focus": 1, "financial": 2, "taun": 2,
         "weather": 3, "schedule": 3, "news": 3,
+        "dashboard": 4, "briefing": 2, "devices": 3, "projects": 3,
+        "crisis": 10,  # >=10 triggers the frontend's red priority-high styling
     }
     return {
         "type": panel_type,
@@ -227,16 +280,19 @@ class PublicDataProvider:
     def _extract_location(self, query: str, default: str = "Karachi") -> str:
         text = query.lower()
         for place in self.KNOWN_PLACES:
-            if place in text:
+            if place in text: # Prioritize known places if directly mentioned
                 return place.title()
 
-        match = re.search(r"\b(?:in|at|for|near|of|around)\s+([a-zA-Z][a-zA-Z\s]{2,32})", query)
+        # Relaxed regex for general location extraction
+        match = re.search(r"\b(?:in|at|for|near|of|around)\s+([a-zA-Z][a-zA-Z\s\-]{2,40})", query)
         if match:
             candidate = match.group(1).strip(" ?.!,")
-            stop_words = {"today", "tomorrow", "now", "latest", "news", "weather", "map"}
+            # Filter out common stop words that are not part of place names
+            stop_words = {"today", "tomorrow", "now", "latest", "news", "weather", "map", "me"}
             words = [w for w in candidate.split() if w.lower() not in stop_words]
             if words:
-                return " ".join(words[:3]).title()
+                # Take up to 4 words for a place name
+                return " ".join(words[:4]).title()
 
         return default
 
@@ -332,8 +388,21 @@ class PublicDataProvider:
             "stats": [f"Query: {query[:40]}", f"Classification: {classification}", f"Mode: {mode}"],
         }
 
-    def news_panel(self, query: str, response: str) -> dict:
-        topic = self._extract_location(query, default=query or "world")
+    def _is_crisis_headline(self, title: str) -> bool:
+        return _text_has_crisis_signal(title.lower())
+
+    def news_panel(self, query: str, response: str, category: str = "world") -> dict:
+        category = category if category in ("tech", "world", "local", "crisis") else "world"
+
+        if category == "tech":
+            topic = "technology AI software"
+        elif category == "crisis":
+            topic = "war OR conflict OR crisis OR emergency"
+        elif category == "local":
+            topic = self._extract_location(query, default="Pakistan")
+        else:
+            topic = self._extract_location(query, default=query or "world")
+
         try:
             data = http_get_json(
                 "https://api.gdeltproject.org/api/v2/doc/doc",
@@ -352,25 +421,31 @@ class PublicDataProvider:
                 title = article.get("title") or "Untitled update"
                 source = article.get("sourceCountry") or article.get("domain") or "PUBLIC"
                 seen = article.get("seendate", "")
+                is_crisis = category == "crisis" or self._is_crisis_headline(title)
                 items.append({
                     "source": source,
                     "headline": title[:90],
                     "summary": (article.get("url") or response)[:130],
                     "time": seen[:12] if seen else datetime.now().strftime("%I:%M %p"),
                     "url": article.get("url", ""),
+                    "category": category,
+                    "isCrisis": is_crisis,
                 })
             if items:
-                return {"items": items}
+                return {"items": items, "category": category}
         except Exception:
             pass
 
         return {
+            "category": category,
             "items": [
                 {
                     "source": "CAIRO",
-                    "headline": (query[:80] or "Briefing unavailable"),
+                    "headline": (query[:80] or "News service unavailable"),
                     "summary": response[:160] + ("..." if len(response) > 160 else ""),
                     "time": datetime.now().strftime("%I:%M %p"),
+                    "category": category,
+                    "isCrisis": category == "crisis",
                 }
             ]
         }
@@ -453,7 +528,7 @@ class CairoCore:
                 timeout=45,
             ).get("response", "No response received.").strip()
         except (ConnectionError, OSError):
-            return self._fallback_response(prompt, mode)
+            return None  # Signal that Ollama is down — caller can fall back to Groq
         except Exception as e:
             return f"Local pipeline connection drop, boss: {e}"
 
@@ -499,7 +574,7 @@ class CairoCore:
 
     def _handle_builtin_commands(self, user_input: str) -> Optional[str]:
         lower = user_input.lower()
-        # NEW: Intercept Iran Demo and deliver an authentic, jarvis-style briefing string
+        # Intercept Iran Demo and deliver an authentic, jarvis-style briefing string
         if "iran demo" in lower:
             return (
                 "Tactical telemetry established, boss. Pulling up live satellite imagery "
@@ -526,6 +601,18 @@ class CairoCore:
             return remember_response
 
         return None
+
+    def _is_ollama_reachable(self) -> bool:
+        """Quick check if Ollama is running before we route a query to it."""
+        try:
+            import socket
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(1)
+            s.connect(("localhost", 11434))
+            s.close()
+            return True
+        except Exception:
+            return False
 
     def route_query(self, user_input: str) -> dict:
         """
@@ -579,7 +666,22 @@ class CairoCore:
         orb_state = "processing"
 
         if classification == "local":
-            response = self.query_ollama(user_input, mode=self.current_mode)
+            # Check if Ollama is actually reachable before trying
+            if self._is_ollama_reachable():
+                response = self.query_ollama(user_input, mode=self.current_mode)
+                if response is None:
+                    # Ollama was reachable a moment ago but failed now — try Groq as fallback
+                    response = self.query_groq(user_input)
+                    if response and not response.startswith("Groq interface failed"):
+                        classification = "public"  # Mark as public since Groq handled it
+            else:
+                # Ollama is not installed/not running — go directly to Groq
+                response = self.query_groq(user_input)
+                if response and not response.startswith("Groq interface failed"):
+                    classification = "public"  # Mark as public since Groq handled it
+                else:
+                    # Both pipelines failed
+                    response = "Boss, both my local and public pipelines are unreachable right now. Check that Ollama is running and your Groq API key is configured."
         else:
             response = self.query_groq(user_input)
 
@@ -691,6 +793,156 @@ class CairoBridge:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._ws_thread: Optional[threading.Thread] = None
         self._http_thread: Optional[threading.Thread] = None
+        self._start_time = time.time()
+
+    # ---------------------------------------------------------------
+    #  Device stats — uses psutil on all platforms, degrades gracefully
+    # ---------------------------------------------------------------
+    def _device_stats(self) -> dict:
+        stats = {
+            "cpu": None, "ramUsed": None, "ramTotal": None,
+            "storageFree": None, "storageTotal": None,
+            "pcBattery": None, "phoneBattery": None,
+            "networkStatus": "Local", "uptime": None,
+        }
+        # CPU — try psutil first, fall back to os.getloadavg
+        try:
+            import psutil
+            stats["cpu"] = round(psutil.cpu_percent(interval=0.3))
+        except Exception:
+            try:
+                if hasattr(os, "getloadavg") and os.cpu_count():
+                    load1 = os.getloadavg()[0]
+                    stats["cpu"] = min(100, round(load1 / os.cpu_count() * 100))
+            except Exception:
+                pass
+
+        # RAM — try psutil first, fall back to /proc/meminfo on Linux
+        try:
+            import psutil
+            mem = psutil.virtual_memory()
+            stats["ramTotal"] = round(mem.total / (1024 ** 3), 1)
+            stats["ramUsed"] = round(mem.used / (1024 ** 3), 1)
+        except Exception:
+            try:
+                if sys.platform.startswith("linux"):
+                    meminfo = {}
+                    with open("/proc/meminfo") as f:
+                        for line in f:
+                            parts = line.split(":")
+                            if len(parts) == 2:
+                                meminfo[parts[0].strip()] = int(parts[1].strip().split()[0])
+                    total_kb = meminfo.get("MemTotal", 0)
+                    avail_kb = meminfo.get("MemAvailable", total_kb)
+                    if total_kb:
+                        stats["ramTotal"] = round(total_kb / 1024 / 1024, 1)
+                        stats["ramUsed"] = round((total_kb - avail_kb) / 1024 / 1024, 1)
+            except Exception:
+                pass
+
+        # Storage
+        try:
+            usage = shutil.disk_usage(str(Path.home()))
+            stats["storageTotal"] = round(usage.total / (1024 ** 3), 1)
+            stats["storageFree"] = round(usage.free / (1024 ** 3), 1)
+        except Exception:
+            pass
+
+        # Battery
+        try:
+            import psutil
+            batt = psutil.sensors_battery()
+            if batt:
+                stats["pcBattery"] = round(batt.percent)
+        except Exception:
+            pass
+
+        # Uptime
+        uptime_s = int(time.time() - self._start_time)
+        h, rem = divmod(uptime_s, 3600)
+        m, _ = divmod(rem, 60)
+        stats["uptime"] = f"{h}h {m}m"
+        return stats
+
+    # ---------------------------------------------------------------
+    #  Recent project folders — scans configured or common dev dirs
+    # ---------------------------------------------------------------
+    def _scan_projects(self, limit: int = 6) -> list:
+        try:
+            import config
+            search_dirs = getattr(config, "PROJECT_DIRS", None)
+        except ImportError:
+            search_dirs = None
+        if not search_dirs:
+            home = Path.home()
+            search_dirs = [
+                str(home / "projects"), str(home / "dev"),
+                str(home / "code"), str(home / "Documents" / "projects"),
+            ]
+
+        found, seen = [], set()
+        for base in search_dirs:
+            p = Path(base)
+            if not p.is_dir():
+                continue
+            try:
+                for entry in p.iterdir():
+                    if entry.is_dir() and not entry.name.startswith(".") and entry.name not in seen:
+                        seen.add(entry.name)
+                        stat = entry.stat()
+                        found.append({
+                            "name": entry.name,
+                            "modified": datetime.fromtimestamp(stat.st_mtime).strftime("%b %d"),
+                            "_mtime": stat.st_mtime,
+                        })
+            except Exception:
+                continue
+
+        found.sort(key=lambda c: c["_mtime"], reverse=True)
+        return [{"name": c["name"], "modified": c["modified"]} for c in found[:limit]]
+
+    # ---------------------------------------------------------------
+    #  Today's schedule — reads from config if the user has wired one in
+    # ---------------------------------------------------------------
+    def _today_schedule(self) -> list:
+        try:
+            import config
+            items = getattr(config, "TODAY_SCHEDULE", None)
+            if items:
+                return items
+        except ImportError:
+            pass
+        return []
+
+    # ---------------------------------------------------------------
+    #  Composite panel data builders
+    # ---------------------------------------------------------------
+    def _build_dashboard_data(self, query: str) -> dict:
+        weather = self.data.weather_panel(query or "Karachi")
+        world_news = self.data.news_panel(query, "", category="world").get("items", [])
+        tech_news = self.data.news_panel(query, "", category="tech").get("items", [])
+        return {
+            "devices": self._device_stats(),
+            "weather": weather,
+            "schedule": self._today_schedule(),
+            "projects": self._scan_projects(),
+            "news": (world_news[:3] + tech_news[:2]),
+        }
+
+    def _build_briefing_data(self, query: str) -> dict:
+        weather = self.data.weather_panel(query or "Karachi")
+        headlines = self.data.news_panel(query, "", category="world").get("items", [])[:2]
+        return {
+            "weather": weather,
+            "headlines": headlines,
+            "schedule": self._today_schedule(),
+            "taunStatus": "All quiet, boss.",
+        }
+
+    def _build_crisis_data(self, query: str) -> dict:
+        data = self.data.news_panel(query, "", category="crisis")
+        items = [it for it in data.get("items", []) if it.get("isCrisis")]
+        return {"items": items or data.get("items", [])}
 
     # ---------------------------------------------------------------
     #  WebSocket handler — one per connected frontend client
@@ -699,9 +951,36 @@ class CairoBridge:
         self.clients.add(websocket)
         remote = websocket.remote_address
         print(f"  ╰─ UI connected: {remote[0]}:{remote[1]}")
+
+        idle_task: Optional[asyncio.Task] = None
+
+        async def _push_idle_dashboard():
+            """After 5s with no active query, surface the default HUD."""
+            try:
+                await asyncio.sleep(5)
+                panel = _make_panel_def("dashboard")
+                panel["data"] = self._build_dashboard_data("")
+                await self._send_state(websocket, self._make_state("idle", [panel]))
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+
+        def _restart_idle_timer():
+            nonlocal idle_task
+            if idle_task and not idle_task.done():
+                idle_task.cancel()
+            idle_task = asyncio.ensure_future(_push_idle_dashboard())
+
         try:
-            # Send initial idle state so the orb is visible immediately
-            await self._send_state(websocket, self._make_state("idle", []))
+            # Send the dashboard immediately on first connection so the
+            # default HUD (clock, device stats, weather, schedule, projects)
+            # is what greets a cold start rather than a bare idle orb.
+            dashboard_panel = _make_panel_def("dashboard")
+            dashboard_panel["data"] = self._build_dashboard_data("")
+            await self._send_state(websocket, self._make_state("idle", [dashboard_panel]))
+            _restart_idle_timer()
+
             async for message in websocket:
                 try:
                     data = json.loads(message)
@@ -711,7 +990,10 @@ class CairoBridge:
                 msg_type = data.get("type", "")
 
                 if msg_type == "query":
+                    if idle_task and not idle_task.done():
+                        idle_task.cancel()
                     await self._handle_query(websocket, data.get("text", ""))
+                    _restart_idle_timer()
 
                 elif msg_type == "sound_trigger":
                     trigger = data.get("trigger", "")
@@ -725,6 +1007,8 @@ class CairoBridge:
         except Exception as e:
             print(f"  ╰─ UI disconnected: {e}")
         finally:
+            if idle_task and not idle_task.done():
+                idle_task.cancel()
             self.clients.discard(websocket)
 
     # ---------------------------------------------------------------
@@ -800,11 +1084,14 @@ class CairoBridge:
     #  State builders
     # ---------------------------------------------------------------
     def _make_state(self, orb_state: str, panels: list) -> dict:
+        # The dashboard is the default home screen, not an overlay panel —
+        # the ambient pulse should still show underneath it, same as bare idle.
+        is_only_dashboard = len(panels) == 1 and panels[0].get("type") == "dashboard"
         return {
             "layer": 4 if panels else (3 if orb_state != "idle" else 2),
             "orbState": orb_state,
             "activePanels": panels,
-            "ambientPulseVisible": orb_state == "idle" and len(panels) == 0,
+            "ambientPulseVisible": orb_state == "idle" and (len(panels) == 0 or is_only_dashboard),
             "backgroundIndicator": None,
             "voiceAmplitude": 0,
             "currentTime": datetime.now().isoformat(),
@@ -816,9 +1103,12 @@ class CairoBridge:
             ptype = panel["type"]
 
             if ptype == "news":
-                panel["data"] = self.data.news_panel(query, response)
+                category = _extract_news_category(query)
+                panel["data"] = self.data.news_panel(query, response, category=category)
             elif ptype == "map":
                 panel["data"] = self.data.map_panel(query, classification, self.core.current_mode)
+                if _text_has_crisis_signal(query.lower()):
+                    panel["data"]["isCrisis"] = True
             elif ptype == "schedule":
                 now = datetime.now()
                 panel["data"] = {
@@ -834,6 +1124,8 @@ class CairoBridge:
             elif ptype == "taun":
                 panel["data"] = {
                     "lastFed": "Check local vault",
+                    "feedCountdown": "—",
+                    "health": {"Status": "Nominal", "Mood": "Content"},
                     "logs": [{"date": datetime.now().strftime("%b %d"), "note": "Taun data stored locally"}],
                 }
             elif ptype == "financial":
@@ -846,6 +1138,16 @@ class CairoBridge:
                     "task": query[:60],
                     "timer": "00:00",
                 }
+            elif ptype == "devices":
+                panel["data"] = self._device_stats()
+            elif ptype == "projects":
+                panel["data"] = {"projects": self._scan_projects()}
+            elif ptype == "briefing":
+                panel["data"] = self._build_briefing_data(query)
+            elif ptype == "crisis":
+                panel["data"] = self._build_crisis_data(query)
+            elif ptype == "dashboard":
+                panel["data"] = self._build_dashboard_data(query)
         return panels
 
     async def _send_state(self, websocket, state: dict):
