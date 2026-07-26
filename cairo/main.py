@@ -52,6 +52,7 @@ from cairo_personality import (
 from cairo_classifier import classify_request, sanitize_for_groq
 from cairo_memory import CairoMemory
 from cairo_privacy import CairoPrivacy
+from cairo_devices import unlock_all_devices, search_on_device, summarize as summarize_devices
 
 try:
     from cairo_voice import CairoVoice, DEFAULT_PIPER_MODEL
@@ -1017,6 +1018,33 @@ class CairoBridge:
     async def _handle_query(self, websocket, text: str):
         if not text.strip():
             return
+
+        # --- Device Dispatcher Logic ---
+        lower_text = text.lower()
+        dispatch_map = {
+            "youtube": "youtube",
+            "google": "google",
+            "search": "search",
+            "maps": "maps"
+        }
+        
+        for kw, app_type in dispatch_map.items():
+            if kw in lower_text:
+                # Extract query: remove the keyword and trim
+                query = text.replace(kw, "").strip() if kw != "search" else text
+                # Simple cleanup for "search for ..." or "search ..."
+                query = re.sub(r"^(search\s+for\s+|search\s+)", "", query, flags=re.IGNORECASE).strip()
+                
+                # Broadcast processing state
+                await self._broadcast_state(self._make_state("processing", []))
+                
+                # Execute on devices
+                dev_results = await search_on_device(query, app_type)
+                summary = summarize_devices(dev_results)
+                
+                # Return to idle (or speaking) and provide response
+                await self._broadcast_state(self._make_state("idle", response=summary, mode="normal"))
+                return
 
         now_iso = datetime.now().isoformat()
 

@@ -445,6 +445,10 @@
   <button id="dev-clear">Clear</button>
 </div>
 
+<!-- WebGL particle core (Three.js) — powers the Orb below -->
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script src="canvas/ultron-visualizer.js"></script>
+
 <script>
 (function(){
   "use strict";
@@ -472,168 +476,16 @@
   /* ---------------------------------------------------------------------
      ORB — canvas state machine
      --------------------------------------------------------------------- */
+  // Orb — now a thin adapter over the WebGL particle system in
+  // canvas/ultron-visualizer.js (window.CairoUltronOrb). Same API as the
+  // old 2D-canvas implementation, so nothing downstream needs to change.
+  // Falls back to a harmless no-op if Three.js/WebGL failed to load, so a
+  // GPU/driver issue degrades gracefully instead of breaking the rest of
+  // the overlay (panels, voice, sound, privacy states all still work).
   const Orb = (function(){
-    let canvas, ctx, raf = null;
-    let state = "idle";
-    let amplitude = 0;
-    let smoothedAmp = 0;
-    let t0 = performance.now();
-    let paused = false;
-
-    function size(){
-      const w = canvas.width, h = canvas.height;
-      return { w, h, cx: w/2, cy: h/2 };
-    }
-
-    function particles(n, baseRadius, dir, speedSec, time){
-      const pts = [];
-      for(let i=0;i<n;i++){
-        const offset = (i / n) * Math.PI * 2;
-        const angle = offset + (dir * (time / (speedSec*1000)) * Math.PI * 2);
-        pts.push({ angle, x: Math.cos(angle), y: Math.sin(angle) });
-      }
-      return pts;
-    }
-
-    function drawGlow(cx, cy, radius, color, alpha){
-      const g = ctx.createRadialGradient(cx,cy,0,cx,cy,radius);
-      g.addColorStop(0, rgba(color, alpha));
-      g.addColorStop(1, rgba(color, 0));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx,cy,radius,0,Math.PI*2);
-      ctx.fill();
-    }
-
-    function drawParticle(cx, cy, x, y, r, color, alpha){
-      drawGlow(cx+x, cy+y, r*3, color, alpha*0.5);
-      ctx.fillStyle = rgba(color, alpha);
-      ctx.beginPath();
-      ctx.arc(cx+x, cy+y, r, 0, Math.PI*2);
-      ctx.fill();
-    }
-
-    function frame(now){
-      raf = requestAnimationFrame(frame);
-      if (paused) return;
-      const time = now - t0;
-      const { w,h,cx,cy } = size();
-      ctx.clearRect(0,0,w,h);
-
-      if (state === "ghost") return;
-
-      let color = COLORS.gold;
-      let baseOpacity = 1;
-      let ring1R = 80, ring2R = 110, ring3R = 135, ring1Speed = 8, ring2Speed = 14, ring3Speed = 22;
-      let coreBase = 20, coreAmpRange = 0.3, coreCycle = 3000;
-      let scale = 1, particleAlpha = 1, particleSize = 1;
-      let showRing3 = true, showDataStream = false;
-
-      smoothedAmp = lerp(smoothedAmp, amplitude, 0.18);
-
-      switch(state){
-        case "idle": break;
-        case "listening":
-          coreCycle = 1500; ring1Speed = 8/1.2; ring2Speed = 14/1.2; ring3Speed = 22/1.2; ring1R -= 10;
-          break;
-        case "processing":
-          ring2Speed = 7; ring3Speed = 18; coreCycle = 500; showDataStream = true;
-          break;
-        case "speaking":
-          coreBase = lerp(20, 50, smoothedAmp);
-          coreAmpRange = 0;
-          break;
-        case "taun":
-          color = COLORS.goldTaun; coreCycle = 4000; ring1Speed = 8/0.7; ring2Speed = 14/0.7; ring3Speed = 22/0.7;
-          ring1R += 15; ring2R += 15; ring3R += 15; particleSize = 1.8;
-          break;
-        case "night":
-          baseOpacity = 0.6; coreCycle = 5000; coreAmpRange = 0.15;
-          ring1Speed = 8/0.6; ring2Speed = 14/0.6; ring3Speed = 22/0.6; showRing3 = false;
-          break;
-        case "lockdown":
-          ring1R *= 0.7; ring2R *= 0.7; ring3R *= 0.7;
-          ring1Speed = 8*0.6; ring2Speed = 14*0.6; ring3Speed = 22*0.6;
-          coreCycle = 1400; coreAmpRange = 0.2; showRing3 = false;
-          break;
-        case "eyes_off":
-          baseOpacity = 0.4; scale = 0.85; particleAlpha = 0.3; coreAmpRange = 0.15; showRing3 = false;
-          break;
-        case "focus":
-          coreAmpRange = 0; coreBase = 22; showRing3 = false;
-          break;
-      }
-
-      ctx.save();
-      ctx.translate(cx,cy); ctx.scale(scale,scale); ctx.translate(-cx,-cy);
-
-      let coreAlpha;
-      if (state === "speaking"){
-        coreAlpha = lerp(0.35, 0.85, smoothedAmp);
-      } else if (state === "focus"){
-        coreAlpha = 0.25;
-      } else {
-        const phase = (time % coreCycle) / coreCycle;
-        const wave = (Math.sin(phase * Math.PI * 2) + 1) / 2;
-        coreAlpha = (0.3 + wave * coreAmpRange);
-      }
-      coreAlpha *= baseOpacity;
-      let coreRadius = state === "speaking" ? coreBase : (coreBase + (Math.sin((time % coreCycle)/coreCycle*Math.PI*2)*5));
-
-      if (state === "lockdown"){
-        drawGlow(cx,cy,coreRadius*1.4, COLORS.blueLockdown, coreAlpha*0.6);
-      }
-      drawGlow(cx,cy,coreRadius*1.4, color, coreAlpha);
-      ctx.fillStyle = rgba(color, clamp(coreAlpha*1.3,0,1));
-      ctx.beginPath(); ctx.arc(cx,cy,coreRadius*0.4,0,Math.PI*2); ctx.fill();
-
-      const ring1 = particles(state==="night"?8:14, ring1R, 1, ring1Speed, time);
-      const ring2 = particles(state==="night"?6:10, ring2R, -1, ring2Speed, time);
-      const ring3 = showRing3 ? particles(6, ring3R, 1, ring3Speed, time) : [];
-
-      ring1.forEach((p,i)=>{
-        let a = particleAlpha * baseOpacity;
-        if (state === "speaking"){
-          const wavePhase = (time/600 + i/14) % 1;
-          a = particleAlpha * baseOpacity * lerp(0.4, 1, (Math.sin(wavePhase*Math.PI*2)+1)/2 * smoothedAmp + (1-smoothedAmp)*0.5);
-        }
-        drawParticle(cx,cy, p.x*ring1R, p.y*ring1R, (2.5)*particleSize, color, a);
-      });
-      ring2.forEach((p)=>{
-        let a = particleAlpha * baseOpacity * 0.85;
-        if (state === "speaking") a = lerp(a*0.6, a, smoothedAmp);
-        drawParticle(cx,cy, p.x*ring2R, p.y*ring2R, 2*particleSize, color, a);
-      });
-      ring3.forEach((p)=>{
-        drawParticle(cx,cy, p.x*ring3R, p.y*ring3R, 1.5*particleSize, color, particleAlpha * baseOpacity * 0.55);
-      });
-
-      // Data stream particles during processing — small fast motes emanating outward
-      if (showDataStream){
-        const streamCount = 5;
-        for (let i = 0; i < streamCount; i++){
-          const angle = (i / streamCount) * Math.PI * 2 + (time / 1200) * Math.PI * 2;
-          const dist = ring2R * (0.4 + (((time * 0.7 + i * 400) % 1200) / 1200) * 0.85);
-          const alpha = (1 - dist / (ring2R * 1.3)) * 0.55 * particleAlpha;
-          if (alpha > 0) drawParticle(cx, cy, Math.cos(angle)*dist, Math.sin(angle)*dist, 1.2, color, alpha);
-        }
-      }
-
-      ctx.restore();
-    }
-
-    return {
-      init(c){
-        canvas = c; ctx = canvas.getContext("2d");
-        if (!ctx){ console.warn("Canvas 2D unsupported"); return; }
-        raf = requestAnimationFrame(frame);
-      },
-      setState(s){ state = s; },
-      setAmplitude(a){ amplitude = clamp(a,0,1); },
-      pause(){ paused = true; const {w,h} = size(); ctx && ctx.clearRect(0,0,w,h); },
-      resume(){ paused = false; },
-      destroy(){ if (raf) cancelAnimationFrame(raf); }
-    };
+    const noop = () => {};
+    const fallback = { init: noop, setState: noop, setAmplitude: noop, pause: noop, resume: noop, destroy: noop };
+    return (typeof CairoUltronOrb !== "undefined") ? CairoUltronOrb : fallback;
   })();
 
   /* ---------------------------------------------------------------------
