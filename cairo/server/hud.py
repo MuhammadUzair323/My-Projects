@@ -126,6 +126,7 @@ class _HUDHandler(SimpleHTTPRequestHandler):
     def end_headers(self) -> None:  # type: ignore[override]
         """Attach CORS headers to *every* response, including the
         stdlib static-file ones."""
+        self.send_header("Cache-Control", "no-store")
         if self._cors_origin:
             self.send_header("Access-Control-Allow-Origin",
                             self._cors_origin)

@@ -153,6 +153,7 @@ class HUDIntegrationTests(unittest.TestCase):
             try:
                 with urllib.request.urlopen(f"{origin}/api/health", timeout=3) as response:
                     self.assertEqual(json.loads(response.read())["status"], "ok")
+                    self.assertEqual(response.headers.get("Cache-Control"), "no-store")
                 with urllib.request.urlopen(f"{origin}/api/ws-token", timeout=3) as response:
                     token = json.loads(response.read())["token"]
                 client = socket.create_connection(("127.0.0.1", ws_port), timeout=3)
