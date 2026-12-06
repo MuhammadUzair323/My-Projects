@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cairo"
+version = "0.4.0"
+description = "Cairo Personal Operating System — local-first desktop overlay with dual-pipeline AI, privacy guardrails, and a multi-panel HUD."
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [
+    {name = "Uzair Jerry", email = "uzair@example.com"}
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Desktop Environment",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/uzair-jerry/cairo"
+Repository = "https://github.com/uzair-jerry/cairo"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["cairo*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_classes = "Test*"
+python_functions = "test_*"
+addopts = "-v --tb=short"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+select = ["E", "F", "I", "W", "UP", "B", "C4", "T20"]
+ignore = ["E501", "T201"]
+fixable = ["F401", "F841"]
+exclude = [".git", "__pycache__", ".venv", "venv", "cairo/voices", "cairo/sounds"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_ignores = true
+disallow_untyped_defs = false
+ignore_missing_imports = true

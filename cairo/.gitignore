@@ -25,4 +25,10 @@ wheels/
 
 # Cairo
 config.py
+.env
+.env.*
+!.env.example
 *.db
+*.db-shm
+*.db-wal
+data/cache/

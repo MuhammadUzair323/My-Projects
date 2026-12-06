@@ -1,33 +1,34 @@
-"""
-Download a deep male Piper TTS voice
-"""
+"""Explicitly download the optional Piper voice model."""
+from __future__ import annotations
+
 import urllib.request
-import os
+from pathlib import Path
 
-# Voice directory
-VOICE_DIR = os.path.join(os.path.dirname(__file__), "voices")
-os.makedirs(VOICE_DIR, exist_ok=True)
-
-# Use JOE - deep male voice that definitely exists!
 VOICE_NAME = "en_US-joe-medium"
-VOICE_URL = f"https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/joe/medium/{VOICE_NAME}.onnx?download=true"
-VOICE_CONFIG_URL = f"https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/joe/medium/{VOICE_NAME}.onnx.json?download=true"
+VOICE_BASE_URL = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/"
+    "en/en_US/joe/medium"
+)
 
-VOICE_PATH = os.path.join(VOICE_DIR, f"{VOICE_NAME}.onnx")
-VOICE_CONFIG_PATH = os.path.join(VOICE_DIR, f"{VOICE_NAME}.onnx.json")
 
-print(f"Downloading {VOICE_NAME} (deep male voice)...")
-try:
-    # Download voice
-    urllib.request.urlretrieve(VOICE_URL, VOICE_PATH)
-    # Download config
-    urllib.request.urlretrieve(VOICE_CONFIG_URL, VOICE_CONFIG_PATH)
-    
-    print(f"\nVoice ready!")
-    print(f"\nNow run Cairo with:")
-    print(f"  python main.py --tts --piper-model voices/{VOICE_NAME}.onnx")
-    
-except Exception as e:
-    print(f"Error: {e}")
-    print("\nIf this fails, let's try a different voice!")
+def download_voice(voice_dir: Path | None = None) -> bool:
+    directory = voice_dir or Path(__file__).resolve().parent / "voices"
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = [
+        (directory / f"{VOICE_NAME}.onnx",
+         f"{VOICE_BASE_URL}/{VOICE_NAME}.onnx?download=true"),
+        (directory / f"{VOICE_NAME}.onnx.json",
+         f"{VOICE_BASE_URL}/{VOICE_NAME}.onnx.json?download=true"),
+    ]
+    try:
+        for path, url in paths:
+            urllib.request.urlretrieve(url, path)
+    except OSError as exc:
+        print(f"Voice download failed: {exc}")
+        return False
+    print(f"Voice ready: {paths[0][0]}")
+    return True
 
+
+if __name__ == "__main__":
+    raise SystemExit(0 if download_voice() else 1)

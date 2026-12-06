@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:; style-src 'self'; script-src 'self';" />
+  <title>Cairo HUD</title>
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/hud.css" />
+  <link rel="stylesheet" href="css/canvas.css" />
+  <link rel="stylesheet" href="css/panels.css" />
+</head>
+<body>
+  <div id="hud" class="hud">
+    <header class="hud__bar">
+      <div class="hud__brand">
+        <span class="hud__glyph" aria-hidden="true"></span>
+        <span class="hud__title">cairo&nbsp;hud</span>
+        <span class="hud__sub">local-first desktop overlay</span>
+      </div>
+      <div class="hud__tabs" id="tab-bar" role="tablist">
+        <button role="tab" data-tab="chat" class="tab-btn active" aria-selected="true">Chat</button>
+        <button role="tab" data-tab="tasks" class="tab-btn" aria-selected="false">Tasks</button>
+        <button role="tab" data-tab="routines" class="tab-btn" aria-selected="false">Routines</button>
+        <button role="tab" data-tab="notes" class="tab-btn" aria-selected="false">Notes</button>
+        <button role="tab" data-tab="rules" class="tab-btn" aria-selected="false">Rules</button>
+        <button role="tab" data-tab="metrics" class="tab-btn" aria-selected="false">Metrics</button>
+        <button role="tab" data-tab="adb" class="tab-btn" aria-selected="false">ADB</button>
+        <button role="tab" data-tab="settings" class="tab-btn" aria-selected="false">Settings</button>
+        <button role="tab" data-tab="canvas" class="tab-btn" aria-selected="false">Canvas</button>
+      </div>
+      <div class="hud__status" id="status-pill">
+        <span class="hud__dot" data-state="idle"></span>
+        <span class="hud__status-label" id="status-label">connecting</span>
+      </div>
+    </header>
+
+    <main class="hud__grid">
+      <section class="panel panel--tab" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
+        <div class="panel__head">
+          <h2 class="panel__title">Chat</h2>
+          <span class="panel__meta" id="chat-meta">disconnected</span>
+        </div>
+        <div class="panel__body chat-wrap">
+          <div class="chat-messages" id="chat-messages" role="log" aria-live="polite"></div>
+          <form class="chat-input-row" id="chat-form">
+            <input type="text" id="chat-input" placeholder="Type a message… (Enter to send, Shift+Enter for newline)" autocomplete="off" />
+            <button type="submit" class="btn" id="chat-send">Send</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Tasks</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="tasks-refresh">Refresh</button>
+            <button class="btn btn--ghost" id="tasks-new">New</button>
+          </div>
+        </div>
+        <div class="panel__body tasks-wrap">
+          <div class="task-filters">
+            <select id="tasks-filter-status"><option value="">All Status</option><option value="todo">To do</option><option value="doing">In Progress</option><option value="done">Done</option><option value="blocked">Blocked</option></select>
+            <select id="tasks-filter-priority"><option value="">All Priority</option><option value="1">Low</option><option value="2">Normal</option><option value="3">High</option></select>
+            <input type="text" id="tasks-search" placeholder="Search…" />
+          </div>
+          <div class="task-list" id="task-list" role="list"></div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-routines" role="tabpanel" aria-labelledby="tab-routines" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Routines</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="routines-refresh">Refresh</button>
+            <button class="btn btn--ghost" id="routines-new">New</button>
+            <button class="btn btn--ghost" id="routines-export">Export report</button>
+          </div>
+        </div>
+        <div class="panel__body routines-wrap">
+          <div class="routine-filters">
+            <select id="routines-filter-category"><option value="">All Categories</option></select>
+            <input type="text" id="routines-search" placeholder="Search…" />
+          </div>
+          <div class="routine-list" id="routine-list" role="list"></div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Notes &amp; Knowledge</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="notes-refresh">Refresh</button>
+            <button class="btn btn--ghost" id="notes-new">New</button>
+            <button class="btn btn--ghost" id="notes-export">Export JSON</button>
+          </div>
+        </div>
+        <div class="panel__body notes-wrap">
+          <div class="notes-toolbar">
+            <select id="notes-filter-kind"><option value="">All Kinds</option><option value="snippet">Snippet</option><option value="knowledge">Knowledge</option></select>
+            <input type="text" id="notes-search" placeholder="Search content…" />
+          </div>
+          <div class="notes-list" id="notes-list" role="list"></div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Automation Rules</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="rules-refresh">Refresh</button>
+            <button class="btn btn--ghost" id="rules-new">New Rule</button>
+          </div>
+        </div>
+        <div class="panel__body rules-wrap">
+          <input type="search" id="rules-search" placeholder="Filter rules…" aria-label="Filter rules" />
+          <div class="rules-list" id="rules-list" role="list"></div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-metrics" role="tabpanel" aria-labelledby="tab-metrics" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Metrics &amp; Audit</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="metrics-refresh">Refresh</button>
+            <button class="btn btn--ghost" id="metrics-export">Export JSON</button>
+            <label class="checkbox"><input type="checkbox" id="metrics-auto"> Auto</label>
+          </div>
+        </div>
+        <div class="panel__body metrics-wrap">
+          <input type="search" id="metrics-search" placeholder="Filter audit events…" aria-label="Filter audit events" />
+          <div class="metrics-summary" id="metrics-summary"></div>
+          <div class="metrics-charts">
+            <canvas id="metrics-sparkline" width="400" height="120"></canvas>
+          </div>
+          <div class="audit-feed" id="audit-feed"></div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-adb" role="tabpanel" aria-labelledby="tab-adb" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Android Fleet</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="adb-refresh">Refresh</button>
+          </div>
+        </div>
+        <div class="panel__body adb-wrap">
+          <input type="search" id="adb-search" placeholder="Filter devices…" aria-label="Filter devices" />
+          <div class="adb-devices" id="adb-devices"></div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Settings &amp; Diagnostics</h2>
+        </div>
+        <div class="panel__body settings-wrap">
+          <div class="settings-section">
+            <h3>Connection</h3>
+            <div class="kv"><span>WS Host</span><span id="cfg-ws-host">—</span></div>
+            <div class="kv"><span>WS Port</span><span id="cfg-ws-port">—</span></div>
+            <div class="kv"><span>Heartbeat</span><span id="cfg-heartbeat">—</span></div>
+          </div>
+          <div class="settings-section">
+            <h3>Diagnostics</h3>
+            <button class="btn" id="settings-diag">Run Diagnostics</button>
+            <pre id="diag-output" class="diag-output"></pre>
+          </div>
+          <div class="settings-section">
+            <h3>Config Audit</h3>
+            <button class="btn" id="settings-config-audit">Show Safe Config</button>
+            <pre id="config-output" class="diag-output"></pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-canvas" role="tabpanel" aria-labelledby="tab-canvas" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Activity Canvas</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="canvas-refresh">Redraw</button>
+            <button class="btn btn--ghost" id="canvas-pause" data-paused="false">Pause animation</button>
+          </div>
+        </div>
+        <div class="panel__body canvas-wrap">
+          <canvas id="hud-canvas" aria-label="Animated Cairo activity visualization"></canvas>
+          <p>Local activity visualization. No telemetry leaves this device.</p>
+        </div>
+      </section>
+    </main>
+
+    <div class="palette-overlay" id="palette-overlay" role="dialog" aria-modal="true" hidden>
+      <div class="palette">
+        <div class="palette__header">
+          <span class="palette__title">Command Palette</span>
+          <kbd>Ctrl+K</kbd>
+        </div>
+        <input type="text" class="palette__input" id="palette-input" placeholder="Type a command…" autocomplete="off" />
+        <div class="palette__results" id="palette-results" role="listbox"></div>
+      </div>
+    </div>
+
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
