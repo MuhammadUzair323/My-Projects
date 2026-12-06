@@ -18,6 +18,7 @@ Endpoints (grouped by area):
 * ``tasks.*``           — in-memory :class:`TaskBoard` (create/list/update/stats).
 * ``routines.*``        — :class:`RoutineStore` CRUD, due list, report.
 * ``notes.*``           — :class:`SnippetStore` search / create / stats.
+* ``workspace.*``       — bounded local file/content search and index refresh.
 * ``metrics.get``       — aggregated store / engine / audit statistics.
 * ``adb.status``        — offline :class:`MockFleet` status (or real adb).
 * ``settings.get/set``  — whitelisted config + runtime HUD settings.
@@ -161,6 +162,7 @@ class RPCDispatcher:
         "routines.delete", "routines.complete", "routines.due",
         "routines.due_today", "routines.report",
         "notes.list", "notes.get", "notes.search", "notes.create", "notes.stats",
+        "workspace.search", "workspace.refresh", "workspace.stats",
         "metrics.get",
         "adb.status", "adb.list", "adb.get",
         "settings.get", "settings.set",
@@ -184,6 +186,7 @@ class RPCDispatcher:
                  knowledge: Optional[Any] = None,
                  routines: Optional[Any] = None,
                  snippets: Optional[Any] = None,
+                 workspace_index: Optional[Any] = None,
                  tasks: Optional[TaskBoard] = None,
                  fleet: Optional[Any] = None,
                  context: Optional[Any] = None,
@@ -197,6 +200,7 @@ class RPCDispatcher:
         self.knowledge = knowledge
         self.routines = routines
         self.snippets = snippets
+        self.workspace_index = workspace_index
         self.tasks = tasks or TaskBoard()
         self._owned_stores: List[Any] = []
         self.fleet = fleet
@@ -231,6 +235,9 @@ class RPCDispatcher:
             "notes.search": self._h_notes_search,
             "notes.create": self._h_notes_create,
             "notes.stats": self._h_notes_stats,
+            "workspace.search": self._h_workspace_search,
+            "workspace.refresh": self._h_workspace_refresh,
+            "workspace.stats": self._h_workspace_stats,
             "metrics.get": self._h_metrics,
             "adb.status": self._h_adb_status,
             "adb.list": self._h_adb_list,
@@ -266,6 +273,13 @@ class RPCDispatcher:
             self.snippets = SnippetStore(config=self.config)
             self._owned_stores.append(self.snippets)
         return self.snippets
+
+    def _workspace_store(self) -> Any:
+        if self.workspace_index is None:
+            from ..memory.workspace_index import WorkspaceIndex
+            self.workspace_index = WorkspaceIndex(config=self.config)
+            self._owned_stores.append(self.workspace_index)
+        return self.workspace_index
 
     def close(self) -> None:
         """Close SQLite stores created lazily by this dispatcher."""
@@ -561,6 +575,35 @@ class RPCDispatcher:
 
     def _h_notes_stats(self, p: Dict[str, Any]) -> Dict[str, Any]:
         return self._snippets_store().stats()
+
+    # -- workspace.* ------------------------------------------------------------
+    def _h_workspace_search(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        query = str(p.get("query", "")).strip()
+        if not query:
+            raise ValueError("'query' is required")
+        mode = str(p.get("mode", "both")).lower()
+        if mode not in {"paths", "content", "both"}:
+            raise ValueError("mode must be paths, content, or both")
+        limit = int(p.get("limit", 50))
+        index = self._workspace_store()
+        result: Dict[str, Any] = {"query": query, "mode": mode}
+        if mode in {"paths", "both"}:
+            result["files"] = [entry.to_dict()
+                               for entry in index.search(query, limit=limit)]
+        if mode in {"content", "both"}:
+            result["content"] = index.search_content(query, limit=limit)
+        return result
+
+    def _h_workspace_refresh(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        index = self._workspace_store()
+        extensions = p.get("extensions")
+        if extensions is not None and not isinstance(extensions, list):
+            raise ValueError("'extensions' must be a list")
+        updated = index.refresh(extensions=extensions)
+        return {"updated": updated, "stats": index.stats()}
+
+    def _h_workspace_stats(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        return self._workspace_store().stats()
 
     # -- metrics.get ------------------------------------------------------------------
     def _h_metrics(self, p: Dict[str, Any]) -> Dict[str, Any]:

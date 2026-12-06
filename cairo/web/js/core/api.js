@@ -71,6 +71,16 @@ export class RpcClient {
     return (await this.call("notes.search", { query, limit })).payload;
   }
 
+  async workspaceSearch(query, mode = "both", limit = 50) {
+    return (await this.call("workspace.search", { query, mode, limit })).payload;
+  }
+  async workspaceRefresh(extensions) {
+    return (await this.call("workspace.refresh", { extensions }, 30000)).payload;
+  }
+  async workspaceStats() {
+    return (await this.call("workspace.stats")).payload;
+  }
+
   async rulesList() {
     return (await this.call("rules.list", {})).payload;
   }

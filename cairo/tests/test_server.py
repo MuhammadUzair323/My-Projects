@@ -112,6 +112,20 @@ class DispatcherContractTests(unittest.TestCase):
         self.assertFalse(response["ok"])
         self.assertIn("tasks.list", response["known"])
 
+    def test_workspace_index_search_and_refresh_contract(self):
+        file_path = Path(self.tmp.name) / "workspace-note.md"
+        file_path.write_text("Cairo keeps workspace content local.", encoding="utf-8")
+        status = self.call("workspace.refresh")
+        self.assertEqual(status["stats"]["total_files"], 1)
+        result = self.call("workspace.search", {"query": "workspace", "mode": "both"})
+        self.assertEqual(result["mode"], "both")
+        self.assertEqual(result["content"][0]["rel_path"], file_path.name)
+        self.assertEqual(result["files"][0]["rel_path"], file_path.name)
+        invalid = self.dispatcher.dispatch("workspace.search", {
+            "query": "workspace", "mode": "remote",
+        })
+        self.assertFalse(invalid["ok"])
+
 
 class HUDIntegrationTests(unittest.TestCase):
     def test_http_token_and_authenticated_websocket_rpc(self):

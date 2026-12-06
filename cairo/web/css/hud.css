@@ -16,10 +16,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   padding: 10px 14px;
   background: var(--panel);
   border: 1px solid var(--panel-edge);
   border-radius: var(--radius);
+}
+
+.hud__tabs {
+  display: flex;
+  flex: 1 1 420px;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tab-btn {
+  padding: 7px 9px;
+  color: var(--ink-dim);
+  background: transparent;
+  border-color: transparent;
+}
+.tab-btn.active,
+.tab-btn[aria-selected="true"] {
+  color: var(--accent);
+  border-color: var(--panel-edge);
+  background: var(--bg-raise);
 }
 
 .hud__brand { display: flex; align-items: center; gap: 10px; }
@@ -80,4 +103,12 @@
 @media (max-width: 720px) {
   .hud__grid { grid-template-columns: 1fr; }
   .hud__sub { display: none; }
+  .hud__tabs {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .tab-btn { flex: 0 0 auto; }
 }

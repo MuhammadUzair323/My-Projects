@@ -29,12 +29,13 @@ A local-first, privacy-respecting personal OS that runs as a background service 
 
 - **Dual AI Pipeline**: Local Phi-3 Mini (Ollama) for private data, Groq (Llama 3 70B) for public queries
 - **Fail-Closed Privacy**: Private/sensitive turns never reach cloud, even when local model is down
-- **Multi-Panel HUD**: Chat, Tasks, Routines, Notes, Rules, Metrics, ADB, Settings — all in one overlay
+- **Multi-Panel HUD**: Chat, Tasks, Routines, Notes, Workspace, Rules, Metrics, ADB, Settings — all in one overlay
 - **Automation Rules**: Cron + event triggers with cooldown, actions (notify, create reminder, publish event)
 - **Offline Queue**: Failed turns persisted locally, replayed when pipeline recovers
 - **Audit Ledger**: Tamper-evident hash-chained event log
 - **Voice I/O**: Piper TTS + whisper.cpp STT with offline fallbacks for CI
 - **Local-First Tools**: File inspector (preview, diff, grep, tree, hash), text processing, workspace management
+- **Workspace Search**: Incremental SQLite file index with local FTS5 content search, bounded file reads, and stale-file cleanup
 - **Comprehensive Diagnostics**: Disk, DB integrity, event bus, thread count, config validation, secrets scan
 - **Telemetry**: Local-only per-tool latency tracking with percentile stats, CSV/JSON export
 - **Command Palette**: Ctrl+K universal command interface
@@ -83,6 +84,7 @@ See `.env.example` for full list.
 - **Ctrl+K** — Open command palette
 - **Ctrl+1..8** — Switch tabs (Chat, Tasks, Routines, Notes, Rules, Metrics, ADB, Settings)
 - **Ctrl+R** — Refresh all panels
+- **Workspace** — Search indexed file paths or text; refresh the local index and export results
 - **Enter** in chat — Send message
 - **Shift+Enter** — Newline in chat
 

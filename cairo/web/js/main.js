@@ -40,6 +40,11 @@ function boot() {
   let noteData = [];
   let ruleData = [];
   let metricData = {};
+  let workspaceData = null;
+  let workspaceIndexed = false;
+  let workspaceIndexing = null;
+  let workspaceRequest = 0;
+  let workspaceSearchTimer = 0;
 
   function switchTab(name) {
     activeTab = name;
@@ -250,6 +255,115 @@ function boot() {
     catch (error) { toast(error.message, "err"); }
   });
 
+  async function ensureWorkspaceIndex(force = false) {
+    if (workspaceIndexed && !force) return null;
+    if (workspaceIndexing) return workspaceIndexing;
+    workspaceIndexing = rpc.workspaceRefresh().then(report => {
+      workspaceIndexed = true;
+      return report;
+    }).finally(() => { workspaceIndexing = null; });
+    return workspaceIndexing;
+  }
+  function formatBytes(value) {
+    let size = Math.max(0, Number(value) || 0);
+    for (const unit of ["B", "KiB", "MiB", "GiB"]) {
+      if (size < 1024 || unit === "GiB") return `${size.toFixed(unit === "B" ? 0 : 1)} ${unit}`;
+      size /= 1024;
+    }
+    return `${size.toFixed(1)} GiB`;
+  }
+  async function copyWorkspacePath(path) {
+    try {
+      await navigator.clipboard.writeText(path);
+      toast("Path copied", "ok");
+    } catch (error) {
+      toast(`Could not copy path: ${error.message}`, "err");
+    }
+  }
+  async function loadWorkspace(forceRefresh = false) {
+    const list = $("#workspace-results");
+    const requestId = ++workspaceRequest;
+    try {
+      const refreshed = await ensureWorkspaceIndex(forceRefresh);
+      const query = $("#workspace-search").value.trim();
+      const mode = $("#workspace-mode").value;
+      if (!query) {
+        const stats = refreshed?.stats || await rpc.workspaceStats();
+        if (requestId !== workspaceRequest) return;
+        $("#workspace-summary").textContent =
+          `Indexed ${stats.total_files} local files · ${formatBytes(stats.total_bytes)}` +
+          (refreshed ? ` · ${refreshed.updated} changed during refresh` : "");
+        return renderEmpty(list, "Search file paths or indexed text content.");
+      }
+      const result = await rpc.workspaceSearch(query, mode, 100);
+      const stats = refreshed?.stats || await rpc.workspaceStats();
+      if (requestId !== workspaceRequest) return;
+      workspaceData = result;
+      const files = result.files || [];
+      const content = result.content || [];
+      $("#workspace-summary").textContent =
+        `${files.length + content.length} results · ${stats.total_files} indexed files · ` +
+        `${formatBytes(stats.total_bytes)}${refreshed ? ` · ${refreshed.updated} changed` : ""}`;
+      const cards = [];
+      for (const item of files) {
+        const card = document.createElement("article");
+        card.className = "workspace-result";
+        const title = document.createElement("strong");
+        title.className = "workspace-result__title";
+        title.textContent = item.rel_path;
+        const meta = document.createElement("span");
+        meta.className = "workspace-result__meta";
+        meta.textContent = `${item.ext} · ${formatBytes(item.size)} · ${item.kind}`;
+        const copy = document.createElement("button");
+        copy.className = "btn btn--ghost workspace-result__copy";
+        copy.textContent = "Copy path";
+        copy.addEventListener("click", () => copyWorkspacePath(item.path));
+        card.append(title, meta, copy);
+        cards.push(card);
+      }
+      for (const item of content) {
+        const card = document.createElement("article");
+        card.className = "workspace-result";
+        const title = document.createElement("strong");
+        title.className = "workspace-result__title";
+        title.textContent = item.rel_path;
+        const copy = document.createElement("button");
+        copy.className = "btn btn--ghost workspace-result__copy";
+        copy.textContent = "Copy path";
+        copy.addEventListener("click", () => copyWorkspacePath(item.path));
+        const snippet = document.createElement("p");
+        snippet.className = "workspace-result__snippet";
+        snippet.textContent = item.snippet;
+        card.append(title, copy, snippet);
+        cards.push(card);
+      }
+      if (!cards.length) return renderEmpty(list, "No matching files or content.");
+      list.replaceChildren(...cards);
+    } catch (error) {
+      $("#workspace-summary").textContent = `Workspace search failed: ${error.message}`;
+      renderEmpty(list, "Check the workspace settings and try again.");
+    }
+  }
+  setRefresh("workspace", () => loadWorkspace());
+  $("#workspace-refresh").addEventListener("click", () => loadWorkspace(true));
+  $("#workspace-submit").addEventListener("click", () => loadWorkspace());
+  $("#workspace-search").addEventListener("input", () => {
+    window.clearTimeout(workspaceSearchTimer);
+    workspaceSearchTimer = window.setTimeout(() => loadWorkspace(), 220);
+  });
+  $("#workspace-search").addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      window.clearTimeout(workspaceSearchTimer);
+      loadWorkspace();
+    }
+  });
+  $("#workspace-mode").addEventListener("change", () => loadWorkspace());
+  $("#workspace-export").addEventListener("click", () => {
+    if (workspaceData) download("cairo-workspace-search.json", workspaceData);
+    else toast("Run a workspace search before exporting.", "warn");
+  });
+
   async function loadRules() {
     const list = $("#rules-list");
     try {
@@ -458,6 +572,7 @@ function boot() {
     ["Tasks", "Open task list", () => switchTab("tasks")],
     ["Routines", "Open routines", () => switchTab("routines")],
     ["Notes", "Open notes", () => switchTab("notes")],
+    ["Workspace", "Search local file paths and content", () => switchTab("workspace")],
     ["Rules", "Open automation rules", () => switchTab("rules")],
     ["Metrics", "Open system metrics", () => switchTab("metrics")],
     ["ADB", "Open Android fleet", () => switchTab("adb")],

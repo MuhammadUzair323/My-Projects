@@ -3,6 +3,8 @@
 import unittest
 import tempfile
 import os
+import sqlite3
+from unittest.mock import patch
 from datetime import datetime, timedelta
 
 from cairo.memory.store import MemoryStore
@@ -171,6 +173,10 @@ class MemoryTests(unittest.TestCase):
         test_file = os.path.join(ws_dir, "hello.py")
         with open(test_file, "w") as f:
             f.write("print('hello')\n")
+        dependency_dir = os.path.join(ws_dir, "node_modules")
+        os.makedirs(dependency_dir)
+        with open(os.path.join(dependency_dir, "dependency.md"), "w") as f:
+            f.write("do not index generated dependency files")
 
         idx = WorkspaceIndex(config=self.config)
         count = idx.rebuild()
@@ -186,6 +192,102 @@ class MemoryTests(unittest.TestCase):
 
         stats = idx.stats()
         self.assertEqual(stats["total_files"], 1)
+        idx.close()
+
+    def test_workspace_fts_refresh_detects_rewrites_and_deletions(self):
+        ws_dir = self.config.workspace_sandbox
+        test_file = os.path.join(ws_dir, "notes.md")
+        with open(test_file, "w", encoding="utf-8") as stream:
+            stream.write("Cairo uses local-first memory.")
+        idx = WorkspaceIndex(config=self.config)
+        self.assertEqual(idx.rebuild(), 1)
+        self.assertEqual(len(idx.search_content("local-first")), 1)
+        self.assertEqual(idx.search("ext:md")[0].ext, ".md")
+
+        original_stat = os.stat(test_file)
+        with open(test_file, "w", encoding="utf-8") as stream:
+            stream.write("Cairo keeps private notes safe.")
+        os.utime(test_file, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        self.assertEqual(idx.refresh(), 1)
+        self.assertEqual(len(idx.search_content("private")), 1)
+        self.assertEqual(idx.search_content("local-first"), [])
+
+        os.remove(test_file)
+        self.assertEqual(idx.refresh(), 0)
+        self.assertIsNone(idx.get(test_file))
+        self.assertEqual(idx.search_content("private"), [])
+        idx.close()
+
+    def test_workspace_path_search_escapes_like_wildcards(self):
+        ws_dir = self.config.workspace_sandbox
+        literal = os.path.join(ws_dir, "report_100%.md")
+        wildcard = os.path.join(ws_dir, "report_100x.md")
+        nested_dir = os.path.join(ws_dir, "nested")
+        os.mkdir(nested_dir)
+        nested = os.path.join(nested_dir, "report_100%.md")
+        for path in (literal, wildcard, nested):
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("workspace report")
+        idx = WorkspaceIndex(config=self.config)
+        idx.rebuild()
+        matches = idx.search("100%")
+        self.assertEqual(sorted(entry.rel_path for entry in matches), sorted(
+            ["report_100%.md", os.path.join("nested", "report_100%.md")]))
+        self.assertEqual([entry.rel_path for entry in idx.search("nested\\")],
+                         [os.path.join("nested", "report_100%.md")])
+        self.assertEqual(idx.search_content("***"), [])
+        idx.close()
+
+    def test_workspace_index_migrates_legacy_schema_and_bounds_text(self):
+        ws_dir = self.config.workspace_sandbox
+        legacy_file = os.path.join(ws_dir, "legacy.txt")
+        large_file = os.path.join(ws_dir, "large.md")
+        with open(legacy_file, "w", encoding="utf-8") as stream:
+            stream.write("legacysearchphrase retained locally")
+        with open(large_file, "wb") as stream:
+            stream.write(b"oversizeunique ")
+            stream.write(b"x" * (2 * 1024 * 1024))
+
+        db_path = os.path.join(self.tmpdir, "legacy-index.db")
+        stat = os.stat(legacy_file)
+        connection = sqlite3.connect(db_path)
+        try:
+            connection.execute("""CREATE TABLE files (
+                path TEXT PRIMARY KEY, rel_path TEXT NOT NULL, size INTEGER NOT NULL,
+                mtime REAL NOT NULL, sha256_prefix TEXT NOT NULL, ext TEXT NOT NULL,
+                kind TEXT NOT NULL, indexed_at REAL NOT NULL)""")
+            connection.execute(
+                "INSERT INTO files VALUES (?,?,?,?,?,?,?,?)",
+                (legacy_file, "legacy.txt", stat.st_size, stat.st_mtime,
+                 "", ".txt", "text", 0))
+            connection.commit()
+        finally:
+            connection.close()
+
+        idx = WorkspaceIndex(config=self.config, db_path=db_path)
+        columns = {row[1] for row in idx._conn.execute("PRAGMA table_info(files)")}
+        self.assertIn("ctime_ns", columns)
+        self.assertEqual(idx.refresh(), 2)
+        self.assertEqual(len(idx.search_content("legacysearchphrase")), 1)
+        self.assertIsNotNone(idx.get(large_file))
+        self.assertEqual(idx.stats()["total_files"], 2)
+        self.assertEqual(idx.search_content("oversizeunique"), [])
+        idx.close()
+
+    def test_workspace_refresh_preserves_entries_under_unreadable_roots(self):
+        test_file = os.path.join(self.config.workspace_sandbox, "protected.md")
+        with open(test_file, "w", encoding="utf-8") as stream:
+            stream.write("keep indexed data")
+        idx = WorkspaceIndex(config=self.config)
+        idx.rebuild()
+
+        def unreadable_walk(root, onerror):
+            onerror(PermissionError(13, "access denied", str(root)))
+            return iter(())
+
+        with patch("cairo.memory.workspace_index.os.walk", side_effect=unreadable_walk):
+            idx.refresh()
+        self.assertIsNotNone(idx.get(test_file))
         idx.close()
 
     # -------------------------------------------------------------------

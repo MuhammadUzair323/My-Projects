@@ -24,6 +24,7 @@
         <button role="tab" data-tab="tasks" class="tab-btn" aria-selected="false">Tasks</button>
         <button role="tab" data-tab="routines" class="tab-btn" aria-selected="false">Routines</button>
         <button role="tab" data-tab="notes" class="tab-btn" aria-selected="false">Notes</button>
+        <button id="tab-workspace" role="tab" data-tab="workspace" class="tab-btn" aria-selected="false">Workspace</button>
         <button role="tab" data-tab="rules" class="tab-btn" aria-selected="false">Rules</button>
         <button role="tab" data-tab="metrics" class="tab-btn" aria-selected="false">Metrics</button>
         <button role="tab" data-tab="adb" class="tab-btn" aria-selected="false">ADB</button>
@@ -102,6 +103,29 @@
             <input type="text" id="notes-search" placeholder="Search content…" />
           </div>
           <div class="notes-list" id="notes-list" role="list"></div>
+        </div>
+      </section>
+
+      <section class="panel panel--tab" id="panel-workspace" role="tabpanel" aria-labelledby="tab-workspace" hidden>
+        <div class="panel__head">
+          <h2 class="panel__title">Workspace Search</h2>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="workspace-refresh">Refresh index</button>
+            <button class="btn btn--ghost" id="workspace-export">Export results</button>
+          </div>
+        </div>
+        <div class="panel__body workspace-wrap">
+          <div class="workspace-toolbar">
+            <input type="search" id="workspace-search" placeholder="Search paths or file contents…" aria-label="Search workspace" />
+            <select id="workspace-mode" aria-label="Workspace search mode">
+              <option value="both">Paths and content</option>
+              <option value="paths">File paths</option>
+              <option value="content">File contents</option>
+            </select>
+            <button class="btn" id="workspace-submit">Search</button>
+          </div>
+          <p class="workspace-summary" id="workspace-summary" aria-live="polite">Workspace index is local to this device.</p>
+          <div class="workspace-results" id="workspace-results" role="list"></div>
         </div>
       </section>
 
