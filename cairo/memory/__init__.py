@@ -20,9 +20,10 @@ from .snippets import SnippetStore
 from .knowledge import KnowledgeGraph
 from .workspace_index import WorkspaceIndex, IndexEntry
 from .recall import MemoryRecall, RecallResult
+from .tasks import TaskStore
 from .citations import Citation, results_to_citations, format_citation_list
 
 __all__ = ["MemoryStore", "RAGIndex", "RoutineStore", "SnippetStore",
            "KnowledgeGraph", "WorkspaceIndex", "IndexEntry",
            "MemoryRecall", "RecallResult", "Citation",
-           "results_to_citations", "format_citation_list"]
+           "results_to_citations", "format_citation_list", "TaskStore"]

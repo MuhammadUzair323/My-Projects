@@ -1,5 +1,6 @@
 """Tests for LLM subsystem (cache, cost, guardrails, transcript)."""
 
+import json
 import unittest
 import tempfile
 import os
@@ -184,6 +185,29 @@ class LLMTests(unittest.TestCase):
         self.assertIn("Turn `t1`", md)
         self.assertIn("Hi there", md)
 
+    def test_transcript_exports_redact_sensitive_and_private_content(self):
+        sensitive = TurnTranscript(
+            turn_id="sensitive", ts_start=1.0,
+            user_input="Contact alice@example.com",
+            classification=Classification(level=Level.SENSITIVE))
+        sensitive.add_tool_call(
+            "call-1", "lookup", {"api_key": "do-not-export"},
+            {"contact": "alice@example.com"}, 1, "success")
+        serialized = sensitive.to_json()
+        self.assertNotIn("alice@example.com", serialized)
+        self.assertNotIn("do-not-export", serialized)
+        self.assertIn("[REDACTED SECRET]", serialized)
+        self.assertNotIn("alice@example.com",
+                         json.dumps(sensitive.to_audit_event().to_dict()))
+
+        private = TurnTranscript(
+            turn_id="private", ts_start=1.0, user_input="private user data",
+            classification=Classification(level=Level.PRIVATE))
+        private.mark_end("private assistant data", "local", "model", 1)
+        self.assertNotIn("private user data", private.to_markdown())
+        self.assertNotIn("private assistant data", private.to_json())
+        self.assertIn("[REDACTED PRIVATE CONTENT]", private.to_json())
+
     def test_transcript_logger(self):
         ledger = AuditLedger(":memory:")
         logger = TranscriptLogger(ledger=ledger)
@@ -192,6 +216,7 @@ class LLMTests(unittest.TestCase):
         recent = logger.recent(5)
         self.assertEqual(len(recent), 1)
         self.assertEqual(recent[0].turn_id, "t2")
+        ledger.close()
 
 
 if __name__ == "__main__":

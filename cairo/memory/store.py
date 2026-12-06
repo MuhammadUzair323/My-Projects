@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS messages (
     FOREIGN KEY (conversation_id) REFERENCES conversations(id)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, ts);
+CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conversation_id, id);
+CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
 CREATE TABLE IF NOT EXISTS memories (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -109,6 +111,9 @@ class MemoryStore:
 
     # -- conversations ----------------------------------------------------------
     def start_conversation(self, title: str = "") -> str:
+        title = str(title).strip()
+        if len(title) > 200:
+            raise ValueError("conversation title exceeds 200 characters")
         conv_id = uuid.uuid4().hex
         now = time.time()
         with self._lock:
@@ -120,6 +125,12 @@ class MemoryStore:
 
     def add_message(self, conversation_id: str, role: str, content: str,
                     provider: str = "", level: str = "PUBLIC") -> int:
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must not be empty")
+        if role not in {"system", "user", "assistant", "tool"}:
+            raise ValueError("role must be system, user, assistant, or tool")
+        if not isinstance(content, str) or len(content) > 1_000_000:
+            raise ValueError("message content must be a string of at most 1 MB")
         now = time.time()
         with self._lock:
             cur = self._conn.execute(
@@ -148,6 +159,128 @@ class MemoryStore:
             {"role": m["role"], "content": m["content"]}
             for m in self.recent_messages(conversation_id, limit)
         ]
+
+    def get_conversation(self, conversation_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, title, started_at, updated_at FROM conversations "
+                "WHERE id=?", (conversation_id,)).fetchone()
+        if row is None:
+            return None
+        return {"id": row[0], "title": row[1],
+                "started_at": row[2], "updated_at": row[3]}
+
+    def set_conversation_title(self, conversation_id: str, title: str) -> bool:
+        clean_title = str(title).strip()
+        if not clean_title:
+            raise ValueError("conversation title must not be empty")
+        if len(clean_title) > 200:
+            raise ValueError("conversation title exceeds 200 characters")
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE conversations SET title=?, updated_at=? WHERE id=?",
+                (clean_title, time.time(), conversation_id))
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def list_conversations(self, query: str = "", limit: int = 50,
+                           offset: int = 0) -> List[Dict[str, Any]]:
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        clean_query = (query or "").strip()[:200]
+        where = ""
+        params: List[Any] = []
+        if clean_query:
+            escaped = clean_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            where = (
+                "WHERE c.title LIKE ? ESCAPE '\\' OR EXISTS ("
+                "SELECT 1 FROM messages search_m "
+                "WHERE search_m.conversation_id=c.id "
+                "AND search_m.content LIKE ? ESCAPE '\\')"
+            )
+            params.extend((pattern, pattern))
+        params.extend((limit, offset))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT c.id, c.title, c.started_at, c.updated_at, COUNT(m.id) "
+                "FROM conversations c LEFT JOIN messages m "
+                "ON m.conversation_id=c.id "
+                f"{where} GROUP BY c.id "
+                "ORDER BY c.updated_at DESC, c.id DESC LIMIT ? OFFSET ?",
+                params,
+            ).fetchall()
+        return [
+            {"id": row[0], "title": row[1], "started_at": row[2],
+             "updated_at": row[3], "message_count": row[4]}
+            for row in rows
+        ]
+
+    def conversation_history(self, conversation_id: str, limit: int = 100,
+                             before: Optional[int] = None) -> Dict[str, Any]:
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        if before is not None and (
+                not isinstance(before, int) or isinstance(before, bool) or before < 1):
+            raise ValueError("before must be a positive message id")
+        conversation = self.get_conversation(conversation_id)
+        if conversation is None:
+            raise KeyError(f"unknown conversation: {conversation_id}")
+        sql = (
+            "SELECT id, role, content, provider, level, ts FROM messages "
+            "WHERE conversation_id=?"
+        )
+        params: List[Any] = [conversation_id]
+        if before is not None:
+            sql += " AND id < ?"
+            params.append(before)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit + 1)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        has_more = len(rows) > limit
+        selected = rows[:limit]
+        selected.reverse()
+        messages = [
+            {"id": row[0], "role": row[1], "content": row[2],
+             "provider": row[3], "level": row[4], "ts": row[5]}
+            for row in selected
+        ]
+        return {
+            "conversation": conversation,
+            "messages": messages,
+            "next_before": messages[0]["id"] if has_more and messages else None,
+        }
+
+    def delete_conversation(self, conversation_id: str) -> bool:
+        with self._lock:
+            self._conn.execute("BEGIN")
+            exists = self._conn.execute(
+                "SELECT 1 FROM conversations WHERE id=?",
+                (conversation_id,)).fetchone()
+            if exists is None:
+                self._conn.commit()
+                return False
+            self._conn.execute(
+                "DELETE FROM messages WHERE conversation_id=?",
+                (conversation_id,))
+            cursor = self._conn.execute(
+                "DELETE FROM conversations WHERE id=?", (conversation_id,))
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def export_conversation(self, conversation_id: str) -> Dict[str, Any]:
+        history = self.conversation_history(conversation_id, limit=500)
+        messages = list(history["messages"])
+        next_before = history["next_before"]
+        while next_before is not None:
+            page = self.conversation_history(
+                conversation_id, limit=500, before=next_before)
+            messages = page["messages"] + messages
+            next_before = page["next_before"]
+        return {"conversation": history["conversation"], "messages": messages}
 
     # -- long-term memories -------------------------------------------------
     def remember(self, content: str, kind: str = "fact",
@@ -195,6 +328,12 @@ class MemoryStore:
 
     # -- offline queue -----------------------------------------------------------
     def queue_offline(self, user_input: str, reason: str = "") -> str:
+        if not isinstance(user_input, str) or not user_input.strip():
+            raise ValueError("offline input must not be empty")
+        if len(user_input) > 1_000_000:
+            raise ValueError("offline input exceeds the 1 MB limit")
+        if not isinstance(reason, str):
+            raise ValueError("offline reason must be a string")
         qid = f"q_{uuid.uuid4().hex[:10]}"
         with self._lock:
             self._conn.execute(
@@ -211,12 +350,13 @@ class MemoryStore:
         return [{"id": r[0], "input": r[1], "reason": r[2], "ts": r[3]}
                 for r in rows]
 
-    def offline_mark_resolved(self, qid: str) -> None:
+    def offline_mark_resolved(self, qid: str) -> bool:
         with self._lock:
-            self._conn.execute(
+            cursor = self._conn.execute(
                 "UPDATE offline_queue SET status='done', resolved_at=? "
-                "WHERE id=?", (time.time(), qid))
+                "WHERE id=? AND status='pending'", (time.time(), qid))
             self._conn.commit()
+        return cursor.rowcount > 0
 
     def offline_count(self) -> int:
         with self._lock:

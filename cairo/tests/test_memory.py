@@ -46,6 +46,46 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(msgs[1]["role"], "assistant")
         store.close()
 
+    def test_conversation_search_pagination_export_and_delete(self):
+        store = MemoryStore(config=self.config)
+        first = store.start_conversation("Research: alpha")
+        for index in range(5):
+            store.add_message(
+                first, "user", f"message {index}", level="PUBLIC")
+        second = store.start_conversation("Other")
+        store.add_message(second, "user", "100% complete", level="PUBLIC")
+
+        self.assertEqual(
+            [item["id"] for item in store.list_conversations(query="alpha")],
+            [first])
+        self.assertEqual(
+            [item["id"] for item in store.list_conversations(query="%")],
+            [second])
+        page = store.conversation_history(first, limit=2)
+        self.assertEqual([m["content"] for m in page["messages"]],
+                         ["message 3", "message 4"])
+        older = store.conversation_history(
+            first, limit=2, before=page["next_before"])
+        self.assertEqual([m["content"] for m in older["messages"]],
+                         ["message 1", "message 2"])
+        exported = store.export_conversation(first)
+        self.assertEqual(len(exported["messages"]), 5)
+        self.assertTrue(store.delete_conversation(first))
+        self.assertFalse(store.delete_conversation(first))
+        self.assertEqual(store.stats()["messages"], 1)
+        store.close()
+
+    def test_conversation_rejects_invalid_roles_and_pagination(self):
+        store = MemoryStore(config=self.config)
+        conversation_id = store.start_conversation()
+        with self.assertRaises(ValueError):
+            store.add_message(conversation_id, "admin", "not a chat role")
+        with self.assertRaises(ValueError):
+            store.conversation_history(conversation_id, limit=0)
+        with self.assertRaises(KeyError):
+            store.conversation_history("missing")
+        store.close()
+
     def test_store_memories(self):
         store = MemoryStore(config=self.config)
         mid = store.remember("Fact: sky is blue", "fact", 1.0)

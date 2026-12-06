@@ -1,11 +1,13 @@
 """Tests for configuration and environment loading."""
 
 import os
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from cairo.core.config import Config, load_env_file, parse_env_file
+from cairo.core.config import Config, ConfigError, load_env_file, parse_env_file
 
 
 class ConfigTests(unittest.TestCase):
@@ -29,6 +31,26 @@ class ConfigTests(unittest.TestCase):
         cfg = Config(host="0.0.0.0")
         with self.assertRaises(Exception):
             cfg.validate()
+
+    def test_validation_rejects_invalid_runtime_limits_and_remote_cors(self):
+        with self.assertRaises(ConfigError):
+            Config(ws_max_message_bytes=100).validate()
+        with self.assertRaises(ConfigError):
+            Config(cors_allowed_origin="https://example.com").validate()
+
+    def test_invalid_boolean_environment_value_is_not_silently_false(self):
+        with self.assertRaises(ConfigError):
+            Config.load(
+                env={"CAIRO_PREFER_LOCAL_FOR_PUBLIC": "sometimes"},
+                use_config_module=False)
+
+    def test_environment_values_override_legacy_config_module(self):
+        module = SimpleNamespace(LOCAL_MODEL="module-model")
+        with patch.dict(sys.modules, {"config": module}):
+            cfg = Config.load(
+                env={"CAIRO_LOCAL_MODEL": "env-model"},
+                use_config_module=True)
+        self.assertEqual(cfg.local_model, "env-model")
 
     def test_port_conflict(self):
         cfg = Config(http_port=8080, ws_port=8080)

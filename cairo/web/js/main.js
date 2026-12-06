@@ -45,6 +45,9 @@ function boot() {
   let workspaceIndexing = null;
   let workspaceRequest = 0;
   let workspaceSearchTimer = 0;
+  let currentChatId = null;
+  let chatHistoryCursor = null;
+  let chatHistorySearchTimer = 0;
 
   function switchTab(name) {
     activeTab = name;
@@ -76,10 +79,11 @@ function boot() {
   async function loadTasks() {
     const list = $("#task-list");
     try {
-      taskData = await rpc.tasksList();
       const status = $("#tasks-filter-status").value;
       const priority = $("#tasks-filter-priority").value;
       const query = $("#tasks-search").value.trim().toLowerCase();
+      taskData = await rpc.tasksList(
+        status || undefined, 500, priority ? Number(priority) : undefined, query);
       const filtered = taskData.filter(task =>
         (!status || task.status === status) &&
         (!priority || task.priority === Number(priority)) &&
@@ -105,7 +109,17 @@ function boot() {
         heading.append(title, select);
         const meta = document.createElement("p");
         meta.className = "task-meta";
-        meta.textContent = `Priority ${task.priority} · ${new Date(task.created_at * 1000).toLocaleString()}`;
+        const details = [
+          `Priority ${task.priority}`,
+          `Created ${new Date(task.created_at * 1000).toLocaleString()}`,
+        ];
+        if (task.due_at) {
+          details.push(`Due ${new Date(task.due_at * 1000).toLocaleDateString()}`);
+          if (task.due_at < Date.now() / 1000 &&
+              !["done", "blocked"].includes(task.status)) details.push("Overdue");
+        }
+        if (task.tags?.length) details.push(`Tags: ${task.tags.join(", ")}`);
+        meta.textContent = details.join(" · ");
         const remove = document.createElement("button");
         remove.className = "btn btn--ghost";
         remove.textContent = "Delete";
@@ -136,8 +150,15 @@ function boot() {
     const title = prompt("Task title");
     if (!title || !title.trim()) return;
     const priority = Number(prompt("Priority: 1 low, 2 normal, 3 high", "2"));
+    const dueAt = prompt("Due date (YYYY-MM-DD, optional)", "");
+    if (dueAt == null) return;
+    const tagsInput = prompt("Tags separated by commas (optional)", "");
+    if (tagsInput == null) return;
     try {
-      await rpc.tasksCreate(title.trim(), Number.isFinite(priority) ? priority : 2);
+      await rpc.tasksCreate(
+        title.trim(), Number.isFinite(priority) ? priority : 2, "",
+        dueAt.trim() || undefined,
+        tagsInput.split(",").map(tag => tag.trim()).filter(Boolean));
       await loadTasks();
       toast("Task created", "ok");
     } catch (error) { toast(error.message, "err"); }
@@ -438,7 +459,13 @@ function boot() {
         ["Notes", metricData.snippets?.snippets || 0],
         ["Rules", metricData.rules?.total_rules || 0],
         ["Tasks", metricData.tasks?.total || 0],
+        ["Telemetry events", metricData.telemetry?.total_events || 0],
       ];
+      for (const [name, aggregate] of Object.entries(
+        metricData.telemetry?.by_name || {}).sort((left, right) =>
+        right[1].count - left[1].count).slice(0, 5)) {
+        values.push([`${name} · p95`, `${aggregate.p95_ms} ms`]);
+      }
       summary.replaceChildren(...values.map(([label, value]) => {
         const item = document.createElement("div");
         item.className = "metric-item";
@@ -460,7 +487,14 @@ function boot() {
   }
   setRefresh("metrics", loadMetrics);
   $("#metrics-refresh").addEventListener("click", loadMetrics);
-  $("#metrics-export")?.addEventListener("click", () => download("cairo-metrics.json", metricData));
+  $("#metrics-export")?.addEventListener("click", async () => {
+    const format = $("#metrics-format").value;
+    try {
+      const result = await rpc.metricsExport(format);
+      download(`cairo-metrics.${format}`, result.content,
+        format === "csv" ? "text/csv" : "application/json");
+    } catch (error) { toast(error.message, "err"); }
+  });
   let metricsTimer = 0;
   $("#metrics-auto").addEventListener("change", event => {
     if (event.target.checked) {
@@ -480,7 +514,10 @@ function boot() {
 
   async function loadAdb() {
     try {
-      const devices = await rpc.adbList();
+      const [devices, smsStatus] = await Promise.all([
+        rpc.adbList(),
+        rpc.adbSmsStatus(),
+      ]);
       const list = $("#adb-devices");
       const query = $("#adb-search").value.trim().toLowerCase();
       const filtered = devices.filter(device =>
@@ -489,7 +526,31 @@ function boot() {
       list.replaceChildren(...filtered.map(device => {
         const card = document.createElement("article");
         card.className = "adb-card";
-        card.textContent = `${device.serial} · ${device.model || "Unknown model"} · ${device.state || "unknown"}${device.mock ? " · simulated" : ""}`;
+        const summary = document.createElement("p");
+        summary.textContent = `${device.serial} · ${device.model || "Unknown model"} · ${device.state || "unknown"}${device.mock ? " · simulated" : ""}`;
+        card.append(summary);
+        if (smsStatus.enabled && !device.mock) {
+          const send = document.createElement("button");
+          send.className = "btn btn--ghost";
+          send.type = "button";
+          send.textContent = "Send SMS";
+          send.addEventListener("click", async () => {
+            const number = window.prompt("Recipient phone number");
+            if (number == null || !number.trim()) return;
+            const body = window.prompt("SMS message");
+            if (body == null || !body.trim()) return;
+            if (!window.confirm(`Send this SMS from ${device.serial} to ${number.trim()}?\n\n${body}`)) return;
+            if (window.prompt('Type SEND to confirm this SMS action') !== "SEND") {
+              toast("SMS was not sent: confirmation did not match.", "warn");
+              return;
+            }
+            try {
+              await rpc.adbSmsSend(device.serial, number.trim(), body, true);
+              toast("SMS command sent to the device", "ok");
+            } catch (error) { toast(error.message, "err"); }
+          });
+          card.append(send);
+        }
         return card;
       }));
     } catch (error) {
@@ -511,13 +572,169 @@ function boot() {
       $("#config-output").textContent = `Settings unavailable: ${error.message}`;
     }
   }
-  setRefresh("settings", loadSettings);
+  async function loadOfflineQueue() {
+    const list = $("#offline-list");
+    try {
+      const queue = await rpc.offlinePending();
+      if (!queue.items.length) return renderEmpty(list, "No pending offline requests.");
+      list.replaceChildren(...queue.items.map(item => {
+        const card = document.createElement("article");
+        card.className = "offline-card";
+        const input = document.createElement("p");
+        input.textContent = item.input;
+        const meta = document.createElement("small");
+        meta.textContent = `${item.reason || "Provider unavailable"} · ${new Date(item.ts * 1000).toLocaleString()}`;
+        const resolve = document.createElement("button");
+        resolve.className = "btn btn--ghost";
+        resolve.type = "button";
+        resolve.textContent = "Resolve";
+        resolve.addEventListener("click", async () => {
+          if (!window.confirm("Mark this offline request as handled? This does not retry it.")) return;
+          try {
+            await rpc.offlineResolve(item.id);
+            await loadOfflineQueue();
+          } catch (error) { toast(error.message, "err"); }
+        });
+        card.append(input, meta, resolve);
+        return card;
+      }));
+    } catch (error) {
+      renderEmpty(list, `Unable to load offline queue: ${error.message}`);
+    }
+  }
+  setRefresh("settings", () => { loadSettings(); loadOfflineQueue(); });
   $("#settings-config-audit").addEventListener("click", loadSettings);
+  $("#offline-refresh").addEventListener("click", loadOfflineQueue);
   $("#settings-diag").addEventListener("click", async () => {
     const output = $("#diag-output");
     output.textContent = "Running local diagnostics…";
     try { output.textContent = JSON.stringify((await rpc.call("diagnostics.run")).payload, null, 2); }
     catch (error) { output.textContent = `Diagnostics failed: ${error.message}`; }
+  });
+
+  function appendChatMessage(role, content, timestamp) {
+    const entry = document.createElement("article");
+    const displayRole = role === "user" ? "user" : "assistant";
+    entry.className = `chat-msg chat-msg--${displayRole}`;
+    const answer = document.createElement(displayRole === "assistant" ? "pre" : "p");
+    answer.textContent = text(content);
+    entry.append(answer);
+    if (timestamp) {
+      const meta = document.createElement("time");
+      meta.dateTime = new Date(timestamp * 1000).toISOString();
+      meta.textContent = new Date(timestamp * 1000).toLocaleString();
+      entry.append(meta);
+    }
+    return entry;
+  }
+
+  async function loadChatSessions() {
+    const list = $("#chat-history-list");
+    try {
+      const sessions = await rpc.chatSessions(
+        $("#chat-history-search").value.trim(), 100);
+      if (!sessions.length) return renderEmpty(list, "No matching conversations.");
+      list.replaceChildren(...sessions.map(session => {
+        const row = document.createElement("article");
+        row.className = "chat-history__item";
+        const open = document.createElement("button");
+        open.className = "chat-history__open";
+        open.type = "button";
+        open.setAttribute("aria-current", String(session.id === currentChatId));
+        const title = document.createElement("strong");
+        title.textContent = session.title || "Untitled conversation";
+        const details = document.createElement("span");
+        details.textContent =
+          `${session.message_count} messages · ${new Date(session.updated_at * 1000).toLocaleString()}`;
+        open.append(title, details);
+        open.addEventListener("click", () => loadChatHistory(session.id));
+
+        const actions = document.createElement("div");
+        actions.className = "chat-history__item-actions";
+        const exportButton = document.createElement("button");
+        exportButton.className = "btn btn--ghost";
+        exportButton.type = "button";
+        exportButton.textContent = "Export";
+        exportButton.addEventListener("click", async () => {
+          try {
+            const data = await rpc.chatExport(session.id);
+            download(`cairo-conversation-${session.id.slice(0, 8)}.json`, data);
+          } catch (error) { toast(error.message, "err"); }
+        });
+        const remove = document.createElement("button");
+        remove.className = "btn btn--ghost";
+        remove.type = "button";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", async () => {
+          if (!window.confirm(`Delete "${session.title || "Untitled conversation"}" and its local history?`)) return;
+          try {
+            await rpc.chatDelete(session.id);
+            if (session.id === currentChatId) {
+              currentChatId = null;
+              chatHistoryCursor = null;
+              $("#chat-messages").replaceChildren();
+            }
+            await loadChatSessions();
+          } catch (error) { toast(error.message, "err"); }
+        });
+        actions.append(exportButton, remove);
+        row.append(open, actions);
+        return row;
+      }));
+    } catch (error) {
+      renderEmpty(list, `Unable to load conversation history: ${error.message}`);
+    }
+  }
+
+  async function loadChatHistory(sessionId) {
+    try {
+      const history = await rpc.chatHistory(sessionId, 100);
+      currentChatId = sessionId;
+      chatHistoryCursor = history.next_before;
+      $("#chat-messages").replaceChildren(
+        ...history.messages.map(message =>
+          appendChatMessage(message.role, message.content, message.ts)));
+      $("#chat-history-more").hidden = !chatHistoryCursor;
+      $("#chat-messages").scrollTop = $("#chat-messages").scrollHeight;
+      await loadChatSessions();
+    } catch (error) { toast(error.message, "err"); }
+  }
+
+  async function loadEarlierChatMessages() {
+    if (!currentChatId || chatHistoryCursor == null) return;
+    try {
+      const history = await rpc.chatHistory(
+        currentChatId, 100, chatHistoryCursor);
+      const messages = history.messages.map(message =>
+        appendChatMessage(message.role, message.content, message.ts));
+      $("#chat-messages").prepend(...messages);
+      chatHistoryCursor = history.next_before;
+      $("#chat-history-more").hidden = !chatHistoryCursor;
+    } catch (error) { toast(error.message, "err"); }
+  }
+
+  $("#chat-history-toggle").addEventListener("click", async event => {
+    const history = $("#chat-history");
+    history.hidden = !history.hidden;
+    event.currentTarget.setAttribute("aria-expanded", String(!history.hidden));
+    if (!history.hidden) await loadChatSessions();
+  });
+  $("#chat-history-refresh").addEventListener("click", loadChatSessions);
+  $("#chat-history-search").addEventListener("input", () => {
+    window.clearTimeout(chatHistorySearchTimer);
+    chatHistorySearchTimer = window.setTimeout(loadChatSessions, 180);
+  });
+  $("#chat-history-more").addEventListener("click", loadEarlierChatMessages);
+  $("#chat-new").addEventListener("click", async () => {
+    try {
+      const conversation = await rpc.chatNew();
+      currentChatId = conversation.session_id;
+      chatHistoryCursor = null;
+      $("#chat-messages").replaceChildren();
+      $("#chat-history-more").hidden = true;
+      if (!$("#chat-history").hidden) await loadChatSessions();
+      $("#chat-input").focus();
+    } catch (error) { toast(error.message, "err"); }
   });
 
   const canvas = $("#hud-canvas");
@@ -632,13 +849,14 @@ function boot() {
   on("ws.error", ({ message }) => toast(message, "err"));
   on("ws.frame", frame => {
     if (frame.type === "chat.reply") {
-      const entry = document.createElement("article");
-      entry.className = "chat-msg chat-msg--assistant";
-      const answer = document.createElement("pre");
-      answer.textContent = frame.payload?.answer || "No response returned.";
-      entry.append(answer);
-      $("#chat-messages").append(entry);
-      entry.scrollIntoView({ block: "nearest" });
+      if (!currentChatId || frame.payload?.session_id === currentChatId) {
+        currentChatId = frame.payload?.session_id || currentChatId;
+        $("#chat-messages").append(
+          appendChatMessage("assistant",
+            frame.payload?.answer || "No response returned."));
+        $("#chat-messages").lastElementChild.scrollIntoView({ block: "nearest" });
+        if (!$("#chat-history").hidden) loadChatSessions();
+      }
     }
   });
   $("#chat-form").addEventListener("submit", async event => {
@@ -646,14 +864,13 @@ function boot() {
     const input = $("#chat-input");
     const message = input.value.trim();
     if (!message) return;
-    const mine = document.createElement("article");
-    mine.className = "chat-msg chat-msg--user";
-    mine.textContent = message;
-    $("#chat-messages").append(mine);
+    $("#chat-messages").append(appendChatMessage("user", message));
     input.value = "";
     try {
-      const ack = await rpc.chatSend(message);
+      const ack = await rpc.chatSend(message, currentChatId);
+      currentChatId = ack.session_id || currentChatId;
       if (!ack.accepted) toast(ack.note || "Chat request was not accepted.", "warn");
+      if (!$("#chat-history").hidden) loadChatSessions();
     } catch (error) { toast(error.message, "err"); }
   });
 

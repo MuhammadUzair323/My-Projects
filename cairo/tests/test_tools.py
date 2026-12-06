@@ -5,9 +5,13 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import URLError
+from urllib.request import Request
 
 from cairo.core.config import Config
 from cairo.core.orchestrator import ToolRegistry
+from cairo.tools import adb, web
 from cairo.tools import text_tools
 from cairo.tools.inspector import (
     tool_file_diff,
@@ -74,6 +78,73 @@ class ToolTests(unittest.TestCase):
         self.assertIn("json_path", registry.names())
         self.assertNotIn("json_path", [tool["name"] for tool in registry.schemas(cloud_turn=True)])
         self.assertIn("json_path", [tool["name"] for tool in registry.schemas()])
+
+
+class WebFetchSafetyTests(unittest.TestCase):
+    def test_url_validation_uses_scheme_port_and_rejects_credentials(self):
+        with patch("cairo.tools.web._resolve", return_value=["8.8.8.8"]) as resolve:
+            self.assertTrue(web._is_public_url("https://public.example/path"))
+            resolve.assert_called_once_with("public.example", 443)
+        self.assertFalse(web._is_public_url("file:///etc/passwd"))
+        self.assertFalse(web._is_public_url("https://user:pass@example.com/"))
+
+    def test_private_redirect_is_rejected_without_opening_it(self):
+        handler = web._PublicRedirectHandler()
+        request = Request("https://public.example/start")
+        with patch("cairo.tools.web._is_public_url", return_value=False):
+            with self.assertRaises(URLError):
+                handler.redirect_request(
+                    request, None, 302, "Found", {}, "http://127.0.0.1/admin")
+
+    def test_private_initial_url_and_invalid_byte_limit_fail_closed(self):
+        with patch("cairo.tools.web._is_public_host", return_value=False):
+            with patch("cairo.tools.web._open_public_url") as open_url:
+                self.assertIn("error", web.fetch("http://127.0.0.1/"))
+                open_url.assert_not_called()
+        with patch("cairo.tools.web._is_public_host", return_value=True):
+            self.assertIn("error", web.fetch("https://example.com/", max_bytes=0))
+            self.assertIn(
+                "error", web.fetch("https://example.com/", max_bytes=web.MAX_BYTES + 1))
+
+
+class AdbSmsSafetyTests(unittest.TestCase):
+    def test_sms_requires_confirmation_and_explicit_feature_flag(self):
+        enabled = Config(adb_allow_sms=True)
+        with patch("cairo.tools.adb._run_adb") as run_adb:
+            self.assertIn("error", adb.send_sms(
+                "device-1", "+1 555 123 4567", "hello", enabled))
+            run_adb.assert_not_called()
+            self.assertIn("error", adb.send_sms(
+                "device-1", "+1 555 123 4567", "hello",
+                Config(adb_allow_sms=False), confirmed=True))
+            run_adb.assert_not_called()
+
+    def test_sms_validates_fields_and_quotes_remote_shell_arguments(self):
+        config = Config(adb_allow_sms=True, android_devices=["device-1"])
+        with patch("cairo.tools.adb._run_adb", return_value={"ok": True}) as run_adb:
+            invalid = adb.send_sms(
+                "device-1", "555; reboot", "hello", config, confirmed=True)
+            self.assertIn("error", invalid)
+            self.assertIn("error", adb.send_sms(
+                "--help", "+15551234567", "hello", config, confirmed=True))
+            self.assertIn("error", adb.send_sms(
+                "device-1", 5551234567, "hello", config, confirmed=True))
+            self.assertIn("error", adb.send_sms(
+                "device-1", "+15551234567", "bad\x00body", config, confirmed=True))
+            run_adb.assert_not_called()
+
+            result = adb.send_sms(
+                "device-1", "+1 555 123 4567", "it's safe", config,
+                confirmed=True)
+            self.assertEqual(result["sms"]["to"], "+1 555 123 4567")
+            command = run_adb.call_args.args[1]
+            self.assertEqual(command[:3], ["-s", "device-1", "shell"])
+            self.assertIn("'it'\"'\"'s safe'", command[3])
+
+    def test_sms_is_not_registered_as_an_llm_tool(self):
+        registry = ToolRegistry()
+        adb.register(registry, Config(adb_allow_sms=True))
+        self.assertNotIn("adb.sms", registry.names())
 
 
 if __name__ == "__main__":

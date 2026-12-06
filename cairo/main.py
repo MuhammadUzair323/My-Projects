@@ -8,15 +8,17 @@ import time
 import webbrowser
 from typing import Optional, Sequence
 
-from .core.audit import AuditLogger
+from .core.audit import AuditLedger
 from .core.config import Config, get_config
 from .core.event_bus import EventBus
 from .core.orchestrator import Orchestrator
 from .core.privacy import CairoPrivacy, RoutingPolicy
 from .core.rules import AutomationEngine
+from .core.telemetry import TelemetryCollector
 from .llm import LLMRouter, make_llm_callable
 from .server import HUDServer, build_dispatcher, make_ws_server
 from .tools import build_registry
+from .memory.store import MemoryStore
 
 log = logging.getLogger("cairo.main")
 
@@ -25,12 +27,14 @@ class RoutedOrchestrator:
     """Create one privacy-aware provider route for each chat turn."""
 
     def __init__(self, config: Config, registry, policy: RoutingPolicy,
-                 privacy: CairoPrivacy, bus: EventBus):
+                 privacy: CairoPrivacy, bus: EventBus,
+                 memory_store: Optional[MemoryStore] = None):
         self.config = config
         self.registry = registry
         self.policy = policy
         self.privacy = privacy
         self.bus = bus
+        self.memory_store = memory_store
         self.router = LLMRouter(config, policy=policy)
 
     async def run_turn(self, text: str, history=None):
@@ -51,6 +55,7 @@ class RoutedOrchestrator:
             privacy=self.privacy,
             bus=self.bus,
             config=self.config,
+            memory_store=self.memory_store,
         )
         return await engine.run_turn(
             text,
@@ -67,18 +72,23 @@ class CairoApplication:
         self.config = config or get_config()
         self.config.ensure_dirs()
         self.bus = EventBus()
+        self.memory = MemoryStore(config=self.config)
         self.registry = build_registry()
         self.policy = RoutingPolicy()
         self.privacy = CairoPrivacy()
-        self.audit = AuditLogger()
+        self.audit = AuditLedger(self.config.db_path)
+        self.telemetry = TelemetryCollector(config=self.config)
         self.rules = AutomationEngine(bus=self.bus, registry=self.registry)
         self.orchestrator = RoutedOrchestrator(
-            self.config, self.registry, self.policy, self.privacy, self.bus)
+            self.config, self.registry, self.policy, self.privacy, self.bus,
+            self.memory)
         self.dispatcher = build_dispatcher(
             self.config,
             orchestrator=self.orchestrator,
             bus=self.bus,
             audit=self.audit,
+            telemetry=self.telemetry,
+            memory_store=self.memory,
             rules_engine=self.rules,
             tool_registry=self.registry,
         )
@@ -103,6 +113,7 @@ class CairoApplication:
             self.websocket.stop()
             raise
         self._started = True
+        self.telemetry.start()
         log.info("Cairo HUD ready at %s", self.url)
 
     def stop(self) -> None:
@@ -110,8 +121,13 @@ class CairoApplication:
             self.hud.stop()
             self.websocket.stop()
             self._started = False
+        if not self.dispatcher.wait_idle(timeout=30.0):
+            log.warning("chat workers remain active during shutdown")
         self.dispatcher.close()
         self.rules.shutdown()
+        self.audit.close()
+        self.telemetry.stop()
+        self.memory.close()
 
 
 def create_application(config: Optional[Config] = None) -> CairoApplication:

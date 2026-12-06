@@ -306,7 +306,10 @@ class DigestBuilder:
                     "status": event.status,
                     "ts": time.strftime("%H:%M:%S", time.gmtime(event.ts)),
                 })
-            section.meta["last_hash_ok"] = self.audit.verify_chain()
+            chain = self.audit.verify_chain()
+            section.meta["last_hash_ok"] = (
+                chain.get("intact", False) if isinstance(chain, dict) else bool(chain)
+            )
         except Exception:
             log.exception("digest: audit section failed")
         section.meta["total"] = section.count()

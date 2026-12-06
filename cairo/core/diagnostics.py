@@ -1,8 +1,9 @@
 """System health diagnostics and integrity checks.
 
 ``Diagnostics`` runs a suite of independent health probes and returns
-a structured report. Every probe is pure (no side effects) and fast —
-the whole suite finishes in well under a second. The result is a
+a structured report. Most probes are read-only; the data-directory
+writability probe creates and removes a uniquely named temporary file.
+The whole suite finishes in well under a second. The result is a
 ``DiagnosticsReport`` that renders to Markdown or JSON and can be
 served by the HUD `/api/diagnostics` endpoint.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 import logging
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -97,24 +99,38 @@ def probe_disk_free(config: Config) -> CheckResult:
 
 
 def probe_data_writable(config: Config) -> CheckResult:
+    test_path = None
     try:
-        Path(config.data_dir).mkdir(parents=True, exist_ok=True)
-        test_file = Path(config.data_dir) / ".write_test"
-        test_file.write_text("ok", encoding="utf-8")
-        test_file.unlink()
+        directory = Path(config.data_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", prefix=".cairo-write-test-",
+                dir=str(directory), delete=False) as test_file:
+            test_path = Path(test_file.name)
+            test_file.write("ok")
         return CheckResult(name="data_writable", ok=True, detail=f"{config.data_dir} is writable")
     except Exception as exc:
         return CheckResult(name="data_writable", ok=False, detail=str(exc), severity="error")
+    finally:
+        if test_path is not None:
+            try:
+                test_path.unlink(missing_ok=True)
+            except OSError:
+                log.warning("could not remove diagnostics marker %s", test_path,
+                            exc_info=True)
 
 
 def _db_integrity(db_path: str) -> bool:
+    conn = None
     try:
         conn = sqlite3.connect(db_path, check_same_thread=False, timeout=2.0)
-        conn.execute("PRAGMA integrity_check")
-        conn.close()
-        return True
-    except Exception:
+        result = conn.execute("PRAGMA integrity_check").fetchone()
+        return bool(result and result[0] == "ok")
+    except sqlite3.Error:
         return False
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def probe_db_integrity(config: Config) -> CheckResult:
@@ -159,7 +175,7 @@ def probe_config_valid(config: Config) -> CheckResult:
 
 
 def probe_loopback_only(config: Config) -> CheckResult:
-    ok = config.host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+    ok = config.host in ("localhost", "127.0.0.1")
     return CheckResult(name="loopback_only", ok=ok,
         detail=f"host={config.host!r} is loopback", value=config.host,
         severity="info" if ok else "error")
@@ -167,23 +183,30 @@ def probe_loopback_only(config: Config) -> CheckResult:
 
 def probe_secrets_scan(config: Config) -> CheckResult:
     safe = config.copy_safe()
-    has_key = bool(getattr(safe, "groq_api_key", ""))
-    ok = not has_key
+    safe_key = getattr(safe, "groq_api_key", "")
+    ok = safe_key in ("", "***")
+    configured = safe_key == "***"
     return CheckResult(name="secrets_scan", ok=ok,
-        detail="No secrets in safe config copy" if ok else "groq_api_key present in copy_safe",
+        detail=("API key is redacted from safe config copy" if configured
+                else "No API key configured" if ok
+                else "API key was not redacted from safe config copy"),
         severity="info" if ok else "error")
 
 
 def probe_audit_chain(config: Config) -> CheckResult:
+    ledger = None
     try:
         ledger = AuditLedger(config.db_path)
-        ok = ledger.verify_chain()
-        ledger.close()
+        report = ledger.verify_chain()
+        ok = bool(report.get("intact"))
         return CheckResult(name="audit_chain", ok=ok,
             detail="Audit hash chain verified" if ok else "Audit chain broken",
             severity="info" if ok else "error")
     except Exception as exc:
         return CheckResult(name="audit_chain", ok=False, detail=str(exc), severity="warn")
+    finally:
+        if ledger is not None:
+            ledger.close()
 
 
 def probe_workspace_ok(config: Config) -> CheckResult:

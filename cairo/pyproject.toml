@@ -9,7 +9,7 @@ description = "Cairo Personal Operating System — local-first desktop overlay w
 readme = "README.md"
 license = {file = "LICENSE"}
 authors = [
-    {name = "Uzair Jerry", email = "uzair@example.com"}
+    {name = "Uzair Jerry"}
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -23,6 +23,31 @@ classifiers = [
 requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+cairo = "cairo.main:main"
+
+[tool.setuptools]
+packages = [
+    "cairo",
+    "cairo.core",
+    "cairo.llm",
+    "cairo.memory",
+    "cairo.server",
+    "cairo.tools",
+    "cairo.voice",
+]
+package-dir = {cairo = "."}
+include-package-data = true
+
+[tool.setuptools.package-data]
+cairo = [
+    "web/index.html",
+    "web/css/*.css",
+    "web/js/*.js",
+    "web/js/core/*.js",
+    "web/js/panels/*.js",
+]
+
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
@@ -31,12 +56,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/uzair-jerry/cairo"
-Repository = "https://github.com/uzair-jerry/cairo"
-
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["cairo*"]
+Homepage = "https://github.com/MuhammadUzair323/My-Projects/tree/master/cairo"
+Repository = "https://github.com/MuhammadUzair323/My-Projects/tree/master/cairo"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

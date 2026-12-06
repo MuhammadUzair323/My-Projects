@@ -16,6 +16,8 @@ import io
 import json
 import logging
 import math
+import re
+import tempfile
 import threading
 import time
 from collections import deque
@@ -26,6 +28,8 @@ from typing import Any, Deque, Dict, List, Optional
 from .config import Config, get_config
 
 log = logging.getLogger("cairo.core.telemetry")
+_SNAPSHOT_NAME = re.compile(r"^telemetry-\d{8}-\d{6}\.json$")
+_METRIC_NAME = re.compile(r"^[A-Za-z0-9_.-]+-\d{8}-\d{6}\.csv$")
 
 
 @dataclass
@@ -40,6 +44,10 @@ class Aggregate:
     samples: Deque[float] = field(default_factory=lambda: deque(maxlen=1000))
 
     def record(self, duration_ms: float) -> None:
+        if (isinstance(duration_ms, bool)
+                or not isinstance(duration_ms, (int, float))
+                or not math.isfinite(duration_ms) or duration_ms < 0):
+            raise ValueError("duration_ms must be finite and non-negative")
         self.count += 1
         self.total_ms += duration_ms
         self.min_ms = min(self.min_ms, duration_ms)
@@ -51,6 +59,8 @@ class Aggregate:
 
     def percentile(self, p: float) -> float:
         """Approximate percentile from the reservoir (max 1000 samples)."""
+        if not math.isfinite(p) or not 0 <= p <= 1:
+            raise ValueError("percentile must be between 0 and 1")
         if not self.samples:
             return 0.0
         data = sorted(self.samples)
@@ -76,6 +86,8 @@ class TelemetryCollector:
 
     def __init__(self, config: Optional[Config] = None,
                  persist_interval_s: float = 60.0):
+        if not math.isfinite(persist_interval_s) or persist_interval_s <= 0:
+            raise ValueError("persist_interval_s must be positive and finite")
         self._config = config or get_config()
         self._persist_interval = persist_interval_s
         self._aggregates: Dict[str, Aggregate] = {}
@@ -87,6 +99,14 @@ class TelemetryCollector:
     def record(self, name: str, duration_ms: float,
                payload: Optional[Dict[str, Any]] = None) -> None:
         """Log one observation. Duration in milliseconds."""
+        if not isinstance(name, str) or not re.fullmatch(
+                r"[A-Za-z0-9_.-]{1,128}", name):
+            raise ValueError("metric name must be 1-128 safe identifier characters")
+        if isinstance(duration_ms, bool) or not isinstance(duration_ms, (int, float)):
+            raise ValueError("duration_ms must be numeric")
+        duration_ms = float(duration_ms)
+        if not math.isfinite(duration_ms) or duration_ms < 0:
+            raise ValueError("duration_ms must be finite and non-negative")
         with self._lock:
             agg = self._aggregates.get(name)
             if agg is None:
@@ -116,24 +136,63 @@ class TelemetryCollector:
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         paths: List[str] = []
 
-        snap = self.snapshot()
+        with self._lock:
+            snap = {
+                "total_events": self._total_events,
+                "by_name": {name: aggregate.snapshot()
+                            for name, aggregate in self._aggregates.items()},
+            }
+            aggregates = {
+                name: aggregate.snapshot()
+                for name, aggregate in self._aggregates.items()
+            }
         # JSON
         json_path = base / f"telemetry-{stamp}.json"
-        json_path.write_text(json.dumps(snap, indent=2, default=str), encoding="utf-8")
+        self._atomic_write(
+            json_path, json.dumps(snap, indent=2, default=str))
         paths.append(str(json_path))
 
         # CSV per metric
-        for name, agg in self._aggregates.items():
+        for name, summary in aggregates.items():
             csv_path = base / f"{name}-{stamp}.csv"
-            with csv_path.open("w", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow(["name", "count", "mean_ms", "min_ms", "max_ms",
-                                 "p50_ms", "p95_ms", "p99_ms"])
-                s = agg.snapshot()
-                writer.writerow([s["name"], s["count"], s["mean_ms"], s["min_ms"],
-                                 s["max_ms"], s["p50_ms"], s["p95_ms"], s["p99_ms"]])
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(["name", "count", "mean_ms", "min_ms", "max_ms",
+                             "p50_ms", "p95_ms", "p99_ms"])
+            writer.writerow([summary["name"], summary["count"], summary["mean_ms"],
+                             summary["min_ms"], summary["max_ms"],
+                             summary["p50_ms"], summary["p95_ms"],
+                             summary["p99_ms"]])
+            self._atomic_write(csv_path, buf.getvalue())
             paths.append(str(csv_path))
+        self._prune_retained(base, time.time())
         return paths
+
+    def _prune_retained(self, directory: Path, now: float) -> None:
+        cutoff = now - self._config.metrics_retention_hours * 3600
+        for path in directory.iterdir():
+            if (path.is_symlink() or not path.is_file()
+                    or not (_SNAPSHOT_NAME.fullmatch(path.name)
+                            or _METRIC_NAME.fullmatch(path.name))):
+                continue
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+
+    @staticmethod
+    def _atomic_write(path: Path, content: str) -> None:
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", newline="",
+                    prefix=".telemetry-", dir=str(path.parent),
+                    delete=False) as handle:
+                temporary_path = Path(handle.name)
+                handle.write(content)
+                handle.flush()
+            temporary_path.replace(path)
+        finally:
+            if temporary_path is not None and temporary_path.exists():
+                temporary_path.unlink()
 
     # -- lifecycle -------------------------------------------------------------
     def start(self) -> "TelemetryCollector":
@@ -148,7 +207,7 @@ class TelemetryCollector:
     def stop(self) -> None:
         self._stop.set()
         if self._thread:
-            self._thread.join(timeout=3.0)
+            self._thread.join()
             self._thread = None
         # Final flush
         self.persist()
@@ -174,6 +233,23 @@ class TelemetryCollector:
                                  s["max_ms"], s["p50_ms"], s["p95_ms"], s["p99_ms"]])
                 out[name] = buf.getvalue()
         return out
+
+    def export_csv(self) -> str:
+        """Return one CSV table covering every in-memory aggregate."""
+        with self._lock:
+            summaries = [aggregate.snapshot()
+                         for aggregate in self._aggregates.values()]
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["name", "count", "mean_ms", "min_ms", "max_ms",
+                         "p50_ms", "p95_ms", "p99_ms"])
+        for summary in summaries:
+            writer.writerow([
+                summary["name"], summary["count"], summary["mean_ms"],
+                summary["min_ms"], summary["max_ms"], summary["p50_ms"],
+                summary["p95_ms"], summary["p99_ms"],
+            ])
+        return buf.getvalue()
 
     def reset(self) -> None:
         """Clear all aggregates (used in tests)."""

@@ -14,13 +14,13 @@ with the request's ``req_id`` so the HUD can correlate:
 Endpoints (grouped by area):
 
 * ``hud.hello``         — service identity, endpoint list, tool names.
-* ``chat.send``         — run an orchestrated LLM turn (threaded).
-* ``tasks.*``           — in-memory :class:`TaskBoard` (create/list/update/stats).
+* ``chat.*``             — local conversation history, search, export and turns.
+* ``tasks.*``           — SQLite-backed :class:`TaskBoard` (create/list/update/stats).
 * ``routines.*``        — :class:`RoutineStore` CRUD, due list, report.
 * ``notes.*``           — :class:`SnippetStore` search / create / stats.
 * ``workspace.*``       — bounded local file/content search and index refresh.
 * ``metrics.get``       — aggregated store / engine / audit statistics.
-* ``adb.status``        — offline :class:`MockFleet` status (or real adb).
+* ``adb.*``             — local device status and user-confirmed SMS actions.
 * ``settings.get/set``  — whitelisted config + runtime HUD settings.
 * ``rules.*``           — :class:`AutomationEngine` list/add/toggle/remove/fire.
 
@@ -32,10 +32,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from ..core.config import Config, get_config
@@ -44,7 +46,7 @@ log = logging.getLogger("cairo.server.rpc")
 
 
 # ---------------------------------------------------------------------------
-# Task board (in-memory; the persistent task DB is a memory-layer concern)
+# Task board (in-memory by default, SQLite-backed in the application)
 # ---------------------------------------------------------------------------
 
 @dataclass
@@ -58,6 +60,9 @@ class TaskItem:
     notes: str = ""
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
+    due_at: Optional[float] = None
+    tags: List[str] = field(default_factory=list)
+    completed_at: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -68,6 +73,9 @@ class TaskItem:
             "notes": self.notes,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "due_at": self.due_at,
+            "tags": list(self.tags),
+            "completed_at": self.completed_at,
         }
 
 
@@ -75,42 +83,122 @@ _TASK_STATUSES = ("todo", "doing", "done", "blocked")
 
 
 class TaskBoard:
-    """Thread-safe in-memory task list with status transitions."""
+    """Thread-safe task list with optional SQLite persistence."""
 
-    def __init__(self) -> None:
+    def __init__(self, store: Optional[Any] = None) -> None:
         self._lock = threading.RLock()
         self._tasks: Dict[str, TaskItem] = {}
+        self._store = store
+
+    @staticmethod
+    def _normalize_due_at(value: Any) -> Optional[float]:
+        if value is None or value == "":
+            return None
+        if isinstance(value, bool):
+            raise ValueError("due_at must be an ISO date/time or Unix timestamp")
+        if isinstance(value, (int, float)):
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("due_at timestamp must be positive and finite")
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value).timestamp()
+            except ValueError as exc:
+                raise ValueError("due_at must be an ISO date/time") from exc
+        raise ValueError("due_at must be an ISO date/time or Unix timestamp")
+
+    @staticmethod
+    def _normalize_tags(value: Any) -> List[str]:
+        if not isinstance(value, list):
+            raise ValueError("tags must be a list of strings")
+        if len(value) > 20 or any(not isinstance(tag, str) for tag in value):
+            raise ValueError("tags must contain at most 20 strings")
+        tags = []
+        for tag in value:
+            clean = tag.strip()
+            if not clean or len(clean) > 40:
+                raise ValueError("tags must be 1-40 non-empty characters")
+            if clean.casefold() not in {item.casefold() for item in tags}:
+                tags.append(clean)
+        return tags
+
+    def _get_item(self, task_id: str) -> Optional[TaskItem]:
+        if self._store is not None:
+            raw = self._store.get(task_id)
+            return TaskItem(**raw) if raw else None
+        item = self._tasks.get(task_id)
+        return TaskItem(**item.to_dict()) if item else None
+
+    def _save_item(self, item: TaskItem) -> None:
+        if self._store is not None:
+            self._store.save(item.to_dict())
+        else:
+            self._tasks[item.id] = item
 
     def create(self, title: str, priority: int = 2,
-               notes: str = "") -> Dict[str, Any]:
-        if not title.strip():
+               notes: str = "", due_at: Any = None,
+               tags: Optional[List[str]] = None) -> Dict[str, Any]:
+        if not isinstance(title, str) or not title.strip():
             raise ValueError("task title must not be empty")
+        clean_title = title.strip()
+        if len(clean_title) > 200:
+            raise ValueError("task title exceeds 200 characters")
+        if isinstance(priority, bool) or not isinstance(priority, int) or priority not in (1, 2, 3):
+            raise ValueError("priority must be 1, 2, or 3")
+        if not isinstance(notes, str) or len(notes) > 5000:
+            raise ValueError("notes must be a string of at most 5000 characters")
         tid = f"task_{uuid.uuid4().hex[:10]}"
         now = time.time()
-        item = TaskItem(id=tid, title=title.strip(), priority=priority,
-                         notes=notes, created_at=now, updated_at=now)
+        item = TaskItem(
+            id=tid, title=clean_title, priority=priority,
+            notes=notes, created_at=now, updated_at=now,
+            due_at=self._normalize_due_at(due_at),
+            tags=self._normalize_tags(tags or []),
+        )
         with self._lock:
-            self._tasks[tid] = item
+            if self._store is not None:
+                self._store.create(item.to_dict())
+            else:
+                self._tasks[tid] = item
         return item.to_dict()
 
     def get(self, task_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            t = self._tasks.get(task_id)
+            t = self._get_item(task_id)
             return t.to_dict() if t else None
 
     def list(self, status: Optional[str] = None,
-             limit: int = 100) -> List[Dict[str, Any]]:
+             limit: int = 100, priority: Optional[int] = None,
+             query: str = "") -> List[Dict[str, Any]]:
+        if status and status not in _TASK_STATUSES:
+            raise ValueError(f"status must be one of {_TASK_STATUSES}")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        if priority is not None and (
+                isinstance(priority, bool) or priority not in (1, 2, 3)):
+            raise ValueError("priority must be 1, 2, or 3")
+        if self._store is not None:
+            return self._store.list(status, limit, priority, query)
         with self._lock:
             items = list(self._tasks.values())
         items.sort(key=lambda t: (-t.priority, t.created_at))
         if status:
             items = [t for t in items if t.status == status]
-        return [t.to_dict() for t in items[:max(1, min(500, limit))]]
+        if priority is not None:
+            items = [t for t in items if t.priority == priority]
+        clean_query = query.strip().casefold()
+        if clean_query:
+            items = [t for t in items
+                     if clean_query in f"{t.title} {t.notes} {' '.join(t.tags)}".casefold()]
+        return [t.to_dict() for t in items[:limit]]
 
     def update(self, task_id: str, **fields: Any) -> Dict[str, Any]:
-        allowed = {"status", "priority", "notes", "title"}
+        allowed = {"status", "priority", "notes", "title", "due_at", "tags"}
+        invalid = set(fields) - allowed
+        if invalid:
+            raise ValueError(f"fields not updatable: {sorted(invalid)}")
         with self._lock:
-            item = self._tasks.get(task_id)
+            item = self._get_item(task_id)
             if item is None:
                 raise KeyError(f"unknown task: {task_id}")
             if "status" in fields:
@@ -119,25 +207,58 @@ class TaskBoard:
                     raise ValueError(
                         f"status must be one of {_TASK_STATUSES}")
                 item.status = st
+                item.completed_at = time.time() if st == "done" else None
             if "priority" in fields:
-                item.priority = max(1, min(3, int(fields["priority"])))
+                priority = fields["priority"]
+                if isinstance(priority, bool) or not isinstance(priority, int) or priority not in (1, 2, 3):
+                    raise ValueError("priority must be 1, 2, or 3")
+                item.priority = priority
             if "notes" in fields:
-                item.notes = str(fields["notes"])
-            if "title" in fields and str(fields["title"]).strip():
-                item.title = str(fields["title"]).strip()
+                if not isinstance(fields["notes"], str) or len(fields["notes"]) > 5000:
+                    raise ValueError("notes must be a string of at most 5000 characters")
+                item.notes = fields["notes"]
+            if "title" in fields:
+                title = fields["title"]
+                if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200:
+                    raise ValueError("title must contain 1-200 characters")
+                item.title = title.strip()
+            if "due_at" in fields:
+                item.due_at = self._normalize_due_at(fields["due_at"])
+            if "tags" in fields:
+                item.tags = self._normalize_tags(fields["tags"])
             item.updated_at = time.time()
+            self._save_item(item)
             return item.to_dict()
 
     def delete(self, task_id: str) -> bool:
         with self._lock:
+            if self._store is not None:
+                return self._store.delete(task_id)
             return self._tasks.pop(task_id, None) is not None
 
     def stats(self) -> Dict[str, Any]:
+        if self._store is not None:
+            return self._store.stats()
         with self._lock:
             by_status: Dict[str, int] = {}
             for t in self._tasks.values():
                 by_status[t.status] = by_status.get(t.status, 0) + 1
-            return {"total": len(self._tasks), "by_status": by_status}
+            total = len(self._tasks)
+            now = time.time()
+            today = datetime.now().date()
+            overdue = sum(1 for task in self._tasks.values()
+                          if task.due_at is not None and task.due_at < now
+                          and task.status not in ("done", "blocked"))
+            due_today = sum(1 for task in self._tasks.values()
+                           if task.due_at is not None
+                           and datetime.fromtimestamp(task.due_at).date() == today
+                           and task.status not in ("done", "blocked"))
+            done = by_status.get("done", 0)
+            return {
+                "total": total, "by_status": by_status,
+                "overdue": overdue, "due_today": due_today,
+                "completion_rate": round(done / total, 3) if total else 0.0,
+            }
 
 
 class RPCDispatcher:
@@ -155,7 +276,9 @@ class RPCDispatcher:
     ENDPOINTS = (
         "hud.hello",
         "hello",
-        "chat.send",
+        "chat.send", "chat.new", "chat.sessions", "chat.history",
+        "chat.delete", "chat.export",
+        "offline.pending", "offline.resolve",
         "tasks.create", "tasks.list", "tasks.get", "tasks.update", "tasks.delete",
         "tasks.stats",
         "routines.list", "routines.get", "routines.create", "routines.update",
@@ -163,8 +286,8 @@ class RPCDispatcher:
         "routines.due_today", "routines.report",
         "notes.list", "notes.get", "notes.search", "notes.create", "notes.stats",
         "workspace.search", "workspace.refresh", "workspace.stats",
-        "metrics.get",
-        "adb.status", "adb.list", "adb.get",
+        "metrics.get", "metrics.export",
+        "adb.status", "adb.list", "adb.get", "adb.sms.status", "adb.sms.send",
         "settings.get", "settings.set",
         "settings.patch",
         "rules.list", "rules.get", "rules.add", "rules.create",
@@ -190,7 +313,9 @@ class RPCDispatcher:
                  tasks: Optional[TaskBoard] = None,
                  fleet: Optional[Any] = None,
                  context: Optional[Any] = None,
-                 tool_registry: Optional[Any] = None):
+                 tool_registry: Optional[Any] = None,
+                 telemetry: Optional[Any] = None,
+                 memory_store: Optional[Any] = None):
         self.config = config or get_config()
         self.orchestrator = orchestrator
         self.bus = bus
@@ -201,20 +326,37 @@ class RPCDispatcher:
         self.routines = routines
         self.snippets = snippets
         self.workspace_index = workspace_index
-        self.tasks = tasks or TaskBoard()
         self._owned_stores: List[Any] = []
+        if tasks is not None:
+            self.tasks = tasks
+        else:
+            from ..memory.tasks import TaskStore
+            task_store = TaskStore(config=self.config)
+            self.tasks = TaskBoard(store=task_store)
+            self._owned_stores.append(task_store)
+        self._memory_store: Optional[Any] = memory_store
         self.fleet = fleet
         self.context = context
         self.tool_registry = tool_registry
+        self.telemetry = telemetry
         self._hud_settings: Dict[str, Any] = {"theme": "dark"}
         self._settings_lock = threading.Lock()
         self._started = time.time()
         self._chat_threads: List[threading.Thread] = []
         self._chat_lock = threading.Lock()
+        self._conversation_lock = threading.RLock()
+        self._active_conversation_id: Optional[str] = None
         self._handlers = {
             "hud.hello": self._h_hello,
             "hello": self._h_hello,
             "chat.send": self._h_chat_send,
+            "chat.new": self._h_chat_new,
+            "chat.sessions": self._h_chat_sessions,
+            "chat.history": self._h_chat_history,
+            "chat.delete": self._h_chat_delete,
+            "chat.export": self._h_chat_export,
+            "offline.pending": self._h_offline_pending,
+            "offline.resolve": self._h_offline_resolve,
             "tasks.create": self._h_task_create,
             "tasks.list": self._h_task_list,
             "tasks.get": self._h_task_get,
@@ -239,9 +381,12 @@ class RPCDispatcher:
             "workspace.refresh": self._h_workspace_refresh,
             "workspace.stats": self._h_workspace_stats,
             "metrics.get": self._h_metrics,
+            "metrics.export": self._h_metrics_export,
             "adb.status": self._h_adb_status,
             "adb.list": self._h_adb_list,
             "adb.get": self._h_adb_status,
+            "adb.sms.status": self._h_adb_sms_status,
+            "adb.sms.send": self._h_adb_sms_send,
             "settings.get": self._h_settings_get,
             "settings.set": self._h_settings_set,
             "settings.patch": self._h_settings_patch,
@@ -280,6 +425,13 @@ class RPCDispatcher:
             self.workspace_index = WorkspaceIndex(config=self.config)
             self._owned_stores.append(self.workspace_index)
         return self.workspace_index
+
+    def _conversation_store(self) -> Any:
+        if self._memory_store is None:
+            from ..memory.store import MemoryStore
+            self._memory_store = MemoryStore(config=self.config)
+            self._owned_stores.append(self._memory_store)
+        return self._memory_store
 
     def close(self) -> None:
         """Close SQLite stores created lazily by this dispatcher."""
@@ -346,6 +498,12 @@ class RPCDispatcher:
         if not ok and isinstance(payload, dict) and "known" in payload:
             result["known"] = payload["known"]  # hint for HUD autocomplete
         self._audit_record(method, ok, error)
+        if self.telemetry is not None:
+            metric_name = f"rpc.{method}" if method in self._handlers else "rpc.unknown"
+            try:
+                self.telemetry.record(metric_name, result["elapsed_ms"])
+            except Exception:
+                log.exception("telemetry record failed for %s", metric_name)
         if self.bus is not None:
             self.bus.publish(
                 "hud", "rpc", {"method": method, "ok": ok,
@@ -359,12 +517,12 @@ class RPCDispatcher:
         try:
             from ..core.audit import AuditSeverity
             self.audit.record(
-                AuditSeverity.INFO if ok else AuditSeverity.WARN,
+                AuditSeverity.INFO if ok else AuditSeverity.WARNING,
                 subsystem="ws", actor="hud",
                 action=f"rpc.{method}",
                 details={"ok": ok, "error": error})
         except Exception:
-            log.debug("audit record failed", exc_info=True)
+            log.error("audit record failed for rpc.%s", method, exc_info=True)
 
     def wait_idle(self, timeout: float = 5.0) -> bool:
         """Block until all in-flight chat turns finish (test helper)."""
@@ -396,10 +554,32 @@ class RPCDispatcher:
         if not text:
             raise ValueError("'text' is required")
         turn_id = f"turn_{uuid.uuid4().hex[:10]}"
+        from ..core.classifier import classify_request
+        classification = classify_request(text)
+        level = classification.level.name
+        store = self._conversation_store()
+        requested_id = str(p.get("session_id") or "").strip()
+        with self._conversation_lock:
+            if requested_id:
+                if store.get_conversation(requested_id) is None:
+                    raise KeyError(f"unknown conversation: {requested_id}")
+                conversation_id = requested_id
+            elif (self._active_conversation_id
+                  and store.get_conversation(self._active_conversation_id)):
+                conversation_id = self._active_conversation_id
+            else:
+                conversation_id = store.start_conversation()
+            self._active_conversation_id = conversation_id
+            conversation = store.get_conversation(conversation_id)
+            if conversation and not conversation["title"]:
+                store.set_conversation_title(
+                    conversation_id, text[:80].strip() or "New conversation")
+            store.add_message(conversation_id, "user", text, level=level)
         if self.context is not None:
             self.context.add_message("user", text)
         if self.orchestrator is None:
             return {"turn_id": turn_id, "accepted": False,
+                    "session_id": conversation_id,
                     "note": "no LLM orchestrator attached; message recorded"}
         target = conn  # push chat.reply when the turn completes
 
@@ -413,12 +593,21 @@ class RPCDispatcher:
                 answer = getattr(outcome, "answer", str(outcome))
                 provider = getattr(outcome, "provider", "")
                 trace = getattr(outcome, "tool_trace", []) or []
+            if store.get_conversation(conversation_id) is not None:
+                try:
+                    store.add_message(
+                        conversation_id, "assistant", answer,
+                        provider=str(provider), level=level)
+                except Exception:
+                    log.exception("could not persist assistant response for %s",
+                                  conversation_id)
             if self.context is not None:
                 self.context.add_message("assistant", answer)
             if target is not None:
                 target.send_event("chat.reply", {
                     "turn_id": turn_id, "answer": answer,
                     "provider": provider, "tool_trace": trace,
+                    "session_id": conversation_id,
                 })
         t = threading.Thread(target=_run, name=f"chat-{turn_id}",
                              daemon=True)
@@ -426,18 +615,79 @@ class RPCDispatcher:
             self._chat_threads.append(t)
         t.start()
         return {"turn_id": turn_id, "accepted": True,
+                "session_id": conversation_id,
                 "note": "turn running; answer will arrive as chat.reply"}
+
+    def _h_chat_new(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        title = str(p.get("title", "")).strip()
+        with self._conversation_lock:
+            conversation_id = self._conversation_store().start_conversation(title)
+            self._active_conversation_id = conversation_id
+        return {"session_id": conversation_id}
+
+    def _h_chat_sessions(self, p: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return self._conversation_store().list_conversations(
+            query=str(p.get("query", "")),
+            limit=int(p.get("limit", 50)),
+            offset=int(p.get("offset", 0)))
+
+    def _h_chat_history(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        conversation_id = str(p.get("session_id", "")).strip()
+        if not conversation_id:
+            raise KeyError("'session_id' is required")
+        before = p.get("before")
+        if before is not None:
+            before = int(before)
+        return self._conversation_store().conversation_history(
+            conversation_id,
+            limit=int(p.get("limit", 100)),
+            before=before)
+
+    def _h_chat_delete(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        conversation_id = str(p.get("session_id", "")).strip()
+        if not conversation_id:
+            raise KeyError("'session_id' is required")
+        removed = self._conversation_store().delete_conversation(conversation_id)
+        if not removed:
+            raise KeyError(f"unknown conversation: {conversation_id}")
+        with self._conversation_lock:
+            if self._active_conversation_id == conversation_id:
+                self._active_conversation_id = None
+        return {"session_id": conversation_id, "removed": True}
+
+    def _h_chat_export(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        conversation_id = str(p.get("session_id", "")).strip()
+        if not conversation_id:
+            raise KeyError("'session_id' is required")
+        return self._conversation_store().export_conversation(conversation_id)
+
+    def _h_offline_pending(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        items = self._conversation_store().offline_pending()
+        return {"count": len(items), "items": items}
+
+    def _h_offline_resolve(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        queue_id = str(p.get("id", "")).strip()
+        if not queue_id:
+            raise KeyError("'id' is required")
+        if not self._conversation_store().offline_mark_resolved(queue_id):
+            raise KeyError(f"unknown or already resolved offline item: {queue_id}")
+        return {"id": queue_id, "resolved": True}
 
     # -- tasks.* -----------------------------------------------------------------
     def _h_task_create(self, p: Dict[str, Any]) -> Dict[str, Any]:
         return self.tasks.create(
             title=str(p.get("title", "")),
             priority=int(p.get("priority", 2)),
-            notes=str(p.get("notes", "")))
+            notes=str(p.get("notes", "")),
+            due_at=p.get("due_at"),
+            tags=p.get("tags") or [])
 
     def _h_task_list(self, p: Dict[str, Any]) -> List[Dict[str, Any]]:
         return self.tasks.list(status=p.get("status") or None,
-                               limit=int(p.get("limit", 100)))
+                               limit=int(p.get("limit", 100)),
+                               priority=(int(p["priority"])
+                                         if p.get("priority") not in (None, "") else None),
+                               query=str(p.get("query", "")))
 
     def _h_task_get(self, p: Dict[str, Any]) -> Dict[str, Any]:
         tid = str(p.get("id", ""))
@@ -452,11 +702,12 @@ class RPCDispatcher:
         tid = str(p.get("id", ""))
         if not tid:
             raise KeyError("'id' is required")
-        fields = {k: p[k] for k in ("status", "priority", "notes", "title")
+        fields = {k: p[k] for k in (
+            "status", "priority", "notes", "title", "due_at", "tags")
                   if k in p}
         if not fields:
             raise ValueError("no updatable fields supplied "
-                             "(status/priority/notes/title)")
+                             "(status/priority/notes/title/due_at/tags)")
         try:
             return self.tasks.update(tid, **fields)
         except KeyError:
@@ -632,7 +883,20 @@ class RPCDispatcher:
             out["rules"] = self.rules_engine.stats()
         out["tasks"] = self.tasks.stats()
         out["context"] = self.context.stats() if self.context else None
+        if self.telemetry is not None:
+            out["telemetry"] = self.telemetry.snapshot()
         return out
+
+    def _h_metrics_export(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        export_format = str(p.get("format", "json")).lower()
+        if export_format == "json":
+            payload = self.telemetry.snapshot() if self.telemetry else {}
+            return {"format": "json", "content": payload}
+        if export_format == "csv":
+            payload = self.telemetry.export_csv() if self.telemetry else (
+                "name,count,mean_ms,min_ms,max_ms,p50_ms,p95_ms,p99_ms\n")
+            return {"format": "csv", "content": payload}
+        raise ValueError("format must be json or csv")
 
     def _h_diagnostics(self, p: Dict[str, Any]) -> Dict[str, Any]:
         from ..core.diagnostics import Diagnostics
@@ -649,6 +913,27 @@ class RPCDispatcher:
             result = fleet.devices_list()
             return result.get("devices", [])
         return self._h_adb_status(p).get("fleet", [])
+
+    def _h_adb_sms_status(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "enabled": bool(self.config.adb_allow_sms),
+            "requires_local_confirmation": True,
+        }
+
+    def _h_adb_sms_send(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        if p.get("confirmed") is not True:
+            raise ValueError("SMS requires explicit confirmation in the local HUD")
+        from ..tools.adb import send_sms
+        result = send_sms(
+            serial=str(p.get("serial", "")),
+            number=str(p.get("number", "")),
+            body=p.get("body", ""),
+            config=self.config,
+            confirmed=True,
+        )
+        if result.get("error"):
+            raise ValueError(result["error"])
+        return result
 
     # -- settings.* ------------------------------------------------------------------
     def _h_settings_get(self, p: Dict[str, Any]) -> Dict[str, Any]:

@@ -37,6 +37,83 @@
   overflow: auto;
 }
 
+.chat-wrap { display: flex; flex-direction: column; gap: 10px; }
+.chat-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 42%;
+  min-height: 110px;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--panel-edge);
+  border-radius: 8px;
+}
+.chat-history[hidden] { display: none; }
+.chat-history__toolbar { display: flex; gap: 8px; }
+.chat-history__toolbar input { flex: 1; }
+.chat-history__list { display: grid; gap: 6px; overflow: auto; }
+.chat-history__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  background: var(--bg-raise);
+  border: 1px solid var(--panel-edge);
+  border-radius: 7px;
+}
+.chat-history__open {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border: 0;
+  text-align: left;
+  overflow: hidden;
+}
+.chat-history__open strong,
+.chat-history__open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history__open strong { color: var(--ink); }
+.chat-history__open span { color: var(--ink-dim); font-size: 11px; }
+.chat-history__open[aria-current="true"] strong { color: var(--accent); }
+.chat-history__item-actions { display: flex; gap: 2px; }
+.chat-history__item-actions button { padding: 5px 7px; }
+.chat-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 120px;
+  overflow: auto;
+}
+.chat-msg {
+  max-width: min(90%, 900px);
+  padding: 9px 12px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.chat-msg--user { align-self: flex-end; background: #172a2a; }
+.chat-msg--assistant { align-self: flex-start; background: var(--bg-raise); }
+.chat-msg p, .chat-msg pre { margin: 0; white-space: pre-wrap; font: inherit; }
+.chat-msg time { display: block; margin-top: 6px; color: var(--ink-dim); font-size: 10px; }
+.chat-history__more { align-self: center; }
+.chat-input-row { display: flex; gap: 8px; }
+.chat-input-row input { flex: 1; }
+.chat-input-row button { min-width: 76px; }
+.offline-list { display: grid; gap: 8px; margin-top: 8px; }
+.offline-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  background: var(--bg-raise);
+  border: 1px solid var(--panel-edge);
+  border-radius: 8px;
+}
+.offline-card p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.offline-card small { color: var(--ink-dim); }
+
 .conn-list { display: grid; gap: 8px; }
 .kv {
   display: flex;

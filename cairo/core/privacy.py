@@ -258,8 +258,8 @@ class RoutingPolicy:
         detail = f" (queued as #{queue_id})" if queue_id else ""
         return (
             "Boss, both pipelines are offline right now. Your request"
-            f"{detail} is queued locally and will be replayed when "
-            "Ollama or the cloud link comes back online."
+            f"{detail} is queued locally for review. Cairo will not retry "
+            "it automatically; open Settings to inspect and resolve it."
         )
 
 

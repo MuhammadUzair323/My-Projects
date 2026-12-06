@@ -200,6 +200,7 @@ class Orchestrator:
         personality: Optional[CairoPersonality] = None,
         bus: Optional[EventBus] = None,
         config: Optional[Config] = None,
+        memory_store: Optional[Any] = None,
         max_steps: int = 4,
     ):
         self.llm = llm
@@ -210,6 +211,7 @@ class Orchestrator:
         self.bus = bus
         self.max_steps = max_steps
         self._config = config
+        self.memory_store = memory_store
 
     def _cfg(self) -> Config:
         if self._config is None:
@@ -318,11 +320,15 @@ class Orchestrator:
 
     # -- helpers ---------------------------------------------------------------
     def _queue_offline(self, user_input: str, decision: RoutingDecision) -> str:
-        """Return a stable queue id; the memory layer persists replay."""
-        queue_id = f"q_{int(time.time() * 1000)}"
+        """Persist offline input when a memory store is configured."""
+        if self.memory_store is not None:
+            queue_id = self.memory_store.queue_offline(
+                user_input, decision.reason)
+        else:
+            queue_id = f"q_{int(time.time() * 1000)}"
+            log.warning("offline input was not persisted; no memory store is attached")
         self._emit("system", "offline_queued",
-                   {"id": queue_id, "input": user_input,
-                    "reason": decision.reason})
+                   {"id": queue_id, "reason": decision.reason})
         return queue_id
 
     def _emit(self, channel: str, kind: str, payload: Dict[str, Any]) -> None:
@@ -337,6 +343,6 @@ class Orchestrator:
             "level": classification.level.name,
             "tools": len(result.tool_trace),
             "queued_offline": result.queued_offline,
-            "preview": user_input[:64],
+            "input_chars": len(user_input),
         })
         return result

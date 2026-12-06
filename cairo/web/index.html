@@ -42,11 +42,27 @@
         <div class="panel__head">
           <h2 class="panel__title">Chat</h2>
           <span class="panel__meta" id="chat-meta">disconnected</span>
+          <div class="panel__actions">
+            <button class="btn btn--ghost" id="chat-history-toggle"
+                    aria-expanded="false" aria-controls="chat-history">History</button>
+            <button class="btn btn--ghost" id="chat-new">New chat</button>
+          </div>
         </div>
         <div class="panel__body chat-wrap">
+          <aside class="chat-history" id="chat-history" aria-label="Conversation history" hidden>
+            <div class="chat-history__toolbar">
+              <input type="search" id="chat-history-search"
+                     placeholder="Search conversations…" aria-label="Search conversations" />
+              <button class="btn btn--ghost" id="chat-history-refresh">Refresh</button>
+            </div>
+            <div class="chat-history__list" id="chat-history-list" role="list"></div>
+          </aside>
           <div class="chat-messages" id="chat-messages" role="log" aria-live="polite"></div>
+          <button class="btn btn--ghost chat-history__more" id="chat-history-more" hidden>
+            Load earlier messages
+          </button>
           <form class="chat-input-row" id="chat-form">
-            <input type="text" id="chat-input" placeholder="Type a message… (Enter to send, Shift+Enter for newline)" autocomplete="off" />
+            <input type="text" id="chat-input" placeholder="Type a message… (Enter to send)" autocomplete="off" />
             <button type="submit" class="btn" id="chat-send">Send</button>
           </form>
         </div>
@@ -148,7 +164,10 @@
           <h2 class="panel__title">Metrics &amp; Audit</h2>
           <div class="panel__actions">
             <button class="btn btn--ghost" id="metrics-refresh">Refresh</button>
-            <button class="btn btn--ghost" id="metrics-export">Export JSON</button>
+            <select id="metrics-format" aria-label="Metrics export format">
+              <option value="json">JSON</option><option value="csv">CSV</option>
+            </select>
+            <button class="btn btn--ghost" id="metrics-export">Export</button>
             <label class="checkbox"><input type="checkbox" id="metrics-auto"> Auto</label>
           </div>
         </div>
@@ -190,6 +209,12 @@
             <h3>Diagnostics</h3>
             <button class="btn" id="settings-diag">Run Diagnostics</button>
             <pre id="diag-output" class="diag-output"></pre>
+          </div>
+          <div class="settings-section">
+            <h3>Offline Queue</h3>
+            <p>Requests queued while providers were unavailable stay local. Review and resolve them manually.</p>
+            <button class="btn btn--ghost" id="offline-refresh">Refresh queue</button>
+            <div class="offline-list" id="offline-list" role="list"></div>
           </div>
           <div class="settings-section">
             <h3>Config Audit</h3>

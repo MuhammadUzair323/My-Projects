@@ -20,6 +20,8 @@ Offline companions (no adb binary needed) round out the module:
 from __future__ import annotations
 
 import shutil
+import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -127,17 +129,35 @@ def screenshot(serial: str, config: Optional[Config] = None,
 
 
 def send_sms(serial: str, number: str, body: str,
-             config: Optional[Config] = None) -> Dict[str, Any]:
-    """Send an SMS. Gated: refuses unless adb_allow_sms is True."""
+             config: Optional[Config] = None,
+             confirmed: bool = False) -> Dict[str, Any]:
+    """Send an SMS only after an explicit local-user confirmation."""
     cfg = config or get_config()
+    if confirmed is not True:
+        return {"error": "SMS requires explicit confirmation in the local HUD"}
     if not cfg.adb_allow_sms:
-        return {"error": "SMS is disabled; set adb_allow_sms=true to "
-                          "enable (and confirm with the user each time)"}
+        return {"error": "SMS is disabled; set CAIRO_ADB_ALLOW_SMS=true to enable"}
+    if (not isinstance(serial, str)
+            or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", serial)
+            or serial.startswith("-")):
+        return {"error": "device serial must contain 1-128 safe characters"}
     if serial and cfg.android_devices and serial not in cfg.android_devices:
         return {"error": f"device {serial} is not in the configured fleet"}
-    out = _run_adb(cfg, ["-s", serial, "shell", "service", "call",
-                         "isms", "transact", "2",
-                         "--arg", number, "--arg_string", body])
+    if not isinstance(number, str):
+        return {"error": "number must be a string"}
+    normalized_number = re.sub(r"[ -]", "", number or "")
+    if not re.fullmatch(r"\+?\d{7,15}", normalized_number):
+        return {"error": "number must contain 7-15 digits and an optional leading +"}
+    if not isinstance(body, str) or not body.strip() or "\x00" in body:
+        return {"error": "SMS body must be non-empty text without NUL characters"}
+    if len(body) > 1000:
+        return {"error": "SMS body exceeds the 1000 character limit"}
+    remote_command = (
+        "service call isms transact 2 "
+        f"--arg {shlex.quote(normalized_number)} "
+        f"--arg_string {shlex.quote(body)}"
+    )
+    out = _run_adb(cfg, ["-s", serial, "shell", remote_command])
     out["sms"] = {"to": number, "chars": len(body)}
     return out
 
@@ -280,13 +300,8 @@ def register(registry: ToolRegistry, config: Optional[Config] = None) -> None:
         parameters={"serial": "str"},
         fn=lambda serial: screenshot(serial, cfg),
         local_only=True, timeout_s=ADB_TIMEOUT_S))
-    registry.register(ToolSpec(
-        name="adb.sms",
-        description="Send an SMS via the device. Disabled unless the "
-                    "adb_allow_sms flag is on.",
-        parameters={"serial": "str", "number": "str", "body": "str"},
-        fn=lambda serial, number, body: send_sms(serial, number, body, cfg),
-        local_only=True, timeout_s=ADB_TIMEOUT_S))
+    # SMS is deliberately not exposed as an LLM tool. It is available
+    # only through the HUD's explicit confirmation flow.
     _MOCK_FLEET = MockFleet()
     registry.register(ToolSpec(
         name="adb.mock_status",

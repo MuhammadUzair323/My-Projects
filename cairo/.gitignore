@@ -24,7 +24,7 @@ wheels/
 *.egg
 
 # Cairo
-config.py
+/config.py
 .env
 .env.*
 !.env.example

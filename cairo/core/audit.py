@@ -14,6 +14,7 @@ import enum
 import hashlib
 import io
 import json
+import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
@@ -33,7 +34,10 @@ class AuditSeverity(enum.Enum):
         if isinstance(value, AuditSeverity):
             return value
         try:
-            return cls(str(value).upper())
+            normalized = str(value).strip().lower()
+            if normalized == "warn":
+                normalized = "warning"
+            return cls(normalized)
         except ValueError:
             return cls.INFO
 
@@ -54,6 +58,7 @@ class AuditEvent:
     params: Dict[str, Any] = field(default_factory=dict)
     ok: bool = True
     status: str = "success"
+    seq: int = 0
 
     def __post_init__(self) -> None:
         if self.method and not self.action:
@@ -95,6 +100,7 @@ class AuditEvent:
             "params": self.params,
             "ok": self.ok,
             "status": self.status,
+            "seq": self.seq,
         }
 
     @classmethod
@@ -112,6 +118,7 @@ class AuditEvent:
             params=d.get("params") or {},
             ok=bool(d.get("ok", True)),
             status=str(d.get("status", "success")),
+            seq=int(d.get("seq", 0)),
         )
 
 class AuditLogger:
@@ -123,9 +130,13 @@ class AuditLogger:
     """
 
     def __init__(self, max_events: int = 10000):
-        self._lock = threading.Lock()
+        if not isinstance(max_events, int) or isinstance(max_events, bool) or max_events < 1:
+            raise ValueError("max_events must be a positive integer")
+        self._lock = threading.RLock()
         self._events: List[AuditEvent] = []
         self._last_hash = "0" * 64
+        self._anchor_hash = "0" * 64
+        self._next_seq = 1
         self._max_events = max_events
 
     def record(
@@ -138,6 +149,8 @@ class AuditLogger:
     ) -> AuditEvent:
         """Append a new event to the chain, returning the sealed record."""
         with self._lock:
+            seq = self._next_seq
+            self._next_seq += 1
             event = AuditEvent(
                 ts=time.time(),
                 severity=severity,
@@ -146,6 +159,7 @@ class AuditLogger:
                 action=action,
                 details=details or {},
                 prev_hash=self._last_hash,
+                seq=seq,
             )
             event = AuditEvent(
                 ts=event.ts,
@@ -156,13 +170,14 @@ class AuditLogger:
                 details=event.details,
                 prev_hash=event.prev_hash,
                 event_hash=event.compute_hash(),
+                seq=event.seq,
             )
             self._events.append(event)
             self._last_hash = event.event_hash
             if len(self._events) > self._max_events:
                 overflow = len(self._events) - self._max_events
                 self._events = self._events[overflow:]
-                self._last_hash = self._events[0].event_hash
+                self._anchor_hash = self._events[0].prev_hash
             return event
 
     def last(self) -> Optional[AuditEvent]:
@@ -197,7 +212,7 @@ class AuditLogger:
     def verify_chain(self) -> Dict[str, Any]:
         """Verify the hash chain is intact. Returns a diagnostic report."""
         with self._lock:
-            prev = "0" * 64
+            prev = self._anchor_hash
             for idx, ev in enumerate(self._events):
                 if not ev.valid_hash:
                     return {
@@ -256,17 +271,50 @@ class AuditLogger:
         with self._lock:
             return len(self._events)
 
+    def get(self, last: int = 50) -> List[AuditEvent]:
+        """Compatibility accessor returning the newest events first."""
+        if not isinstance(last, int) or isinstance(last, bool) or last < 1:
+            raise ValueError("last must be a positive integer")
+        return self.query(limit=last)
+
     def clear(self) -> None:
         with self._lock:
             self._events.clear()
             self._last_hash = "0" * 64
+            self._anchor_hash = "0" * 64
+            self._next_seq = 1
 
 
 class AuditLedger(AuditLogger):
-    """File/memory-backed audit ledger compatible with AuditLogger."""
+    """SQLite-backed audit log compatible with :class:`AuditLogger`."""
+
     def __init__(self, db_path: Optional[str] = None, max_events: int = 10000):
         super().__init__(max_events=max_events)
-        self.db_path = db_path
+        self.db_path = db_path or ":memory:"
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn: Optional[sqlite3.Connection] = sqlite3.connect(
+            self.db_path, check_same_thread=False, timeout=5.0)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS cairo_audit_events ("
+            "seq INTEGER PRIMARY KEY, event_hash TEXT NOT NULL UNIQUE, "
+            "payload TEXT NOT NULL)")
+        self._conn.commit()
+        self._load_events()
+
+    def _load_events(self) -> None:
+        assert self._conn is not None
+        rows = self._conn.execute(
+            "SELECT payload FROM cairo_audit_events ORDER BY seq").fetchall()
+        events = [AuditEvent.from_dict(json.loads(row[0])) for row in rows]
+        with self._lock:
+            if len(events) > self._max_events:
+                events = events[-self._max_events:]
+            self._events = events
+            self._anchor_hash = events[0].prev_hash if events else "0" * 64
+            self._last_hash = events[-1].event_hash if events else "0" * 64
+            self._next_seq = max((event.seq for event in events), default=0) + 1
 
     def append(self, event: AuditEvent) -> AuditEvent:
         return self.record(
@@ -277,8 +325,44 @@ class AuditLedger(AuditLogger):
             details=event.details or event.params,
         )
 
+    def record(
+        self,
+        severity: AuditSeverity,
+        subsystem: str,
+        actor: str,
+        action: str,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> AuditEvent:
+        with self._lock:
+            if self._conn is None:
+                raise RuntimeError("audit ledger is closed")
+            event = super().record(severity, subsystem, actor, action, details)
+            self._conn.execute(
+                "INSERT INTO cairo_audit_events(seq, event_hash, payload) "
+                "VALUES (?, ?, ?)",
+                (event.seq, event.event_hash,
+                 json.dumps(event.to_dict(), sort_keys=True, default=str)),
+            )
+            self._conn.execute(
+                "DELETE FROM cairo_audit_events WHERE seq <= "
+                "(SELECT COALESCE(MAX(seq), 0) - ? FROM cairo_audit_events)",
+                (self._max_events,),
+            )
+            self._conn.commit()
+            return event
+
+    def clear(self) -> None:
+        with self._lock:
+            super().clear()
+            if self._conn is not None:
+                self._conn.execute("DELETE FROM cairo_audit_events")
+                self._conn.commit()
+
     def close(self) -> None:
-        pass
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
 
 __all__ = ["AuditSeverity", "AuditEvent", "AuditLogger", "AuditLedger"]

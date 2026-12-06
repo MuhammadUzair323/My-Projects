@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -23,6 +24,15 @@ from ..core.classifier import Classification, Level
 from ..core.privacy import PIIRedactor
 
 log = logging.getLogger("cairo.llm.transcript")
+_SECRET_FIELD = re.compile(
+    r"(api[_-]?key|access[_-]?token|password|secret|authorization|cookie)",
+    re.IGNORECASE,
+)
+_SECRET_VALUE = re.compile(
+    r"\b(?:gsk_[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|Bearer\s+\S+)\b",
+    re.IGNORECASE,
+)
+_PRIVATE_CONTENT = "[REDACTED PRIVATE CONTENT]"
 
 
 @dataclass
@@ -71,7 +81,7 @@ class TurnTranscript:
             self.scrub_rules = touched
             self.user_input = cleaned
 
-    def to_dict(self) -> Dict[str, Any]:
+    def _raw_dict(self) -> Dict[str, Any]:
         level = self.classification.level.name if self.classification else "PUBLIC"
         return {
             "turn_id": self.turn_id,
@@ -90,6 +100,35 @@ class TurnTranscript:
             "error": self.error,
         }
 
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a redacted export; raw conversation content is never serialized."""
+        payload = self._raw_dict()
+        private = payload["level"] == Level.PRIVATE.name
+        redactor = PIIRedactor()
+        for field_name in ("user_input", "assistant_reply", "error"):
+            value = payload[field_name]
+            if value:
+                payload[field_name] = (
+                    _PRIVATE_CONTENT if private
+                    else _redact_value(value, redactor)
+                )
+        safe_calls = []
+        for call in payload["tool_calls"]:
+            safe_call = dict(call)
+            for field_name in ("arguments", "result"):
+                if field_name in safe_call:
+                    safe_call[field_name] = (
+                        _PRIVATE_CONTENT if private
+                        else _redact_value(safe_call[field_name], redactor)
+                    )
+            safe_calls.append(safe_call)
+        payload["tool_calls"] = safe_calls
+        return payload
+
+    def to_safe_dict(self) -> Dict[str, Any]:
+        """Explicit alias for callers that prefer a self-documenting export."""
+        return self.to_dict()
+
     def to_audit_event(self) -> AuditEvent:
         return AuditEvent(
             method=f"turn.{self.turn_id}",
@@ -103,38 +142,55 @@ class TurnTranscript:
         return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
     def to_markdown(self) -> str:
+        payload = self.to_dict()
         lines = [
             f"# Turn `{self.turn_id}`",
-            f"**Provider:** {self.provider} ({self.model})  ",
-            f"**Level:** {self.classification.level.name if self.classification else 'PUBLIC'}  ",
-            f"**Latency:** {self.latency_ms:.1f} ms  ",
-            f"**Usage:** {self.usage}  ",
+            f"**Provider:** {payload['provider']} ({payload['model']})  ",
+            f"**Level:** {payload['level']}  ",
+            f"**Latency:** {payload['duration_ms']:.1f} ms  ",
+            f"**Usage:** {payload['usage']}  ",
             "",
             "## User Input",
             "```",
-            self.user_input,
+            payload["user_input"],
             "```",
             "",
             "## Assistant Reply",
             "```",
-            self.assistant_reply or "(empty)",
+            payload["assistant_reply"] or "(empty)",
             "```",
         ]
-        if self.tool_calls:
+        if payload["tool_calls"]:
             lines.append("## Tool Calls")
-            for tc in self.tool_calls:
+            for tc in payload["tool_calls"]:
                 lines.append(f"- `{tc['name']}` ({tc['status']}, {tc['duration_ms']} ms)")
                 lines.append(f"  args: `{tc['arguments']}`")
                 lines.append(f"  result: `{str(tc['result'])[:200]}`")
             lines.append("")
         if self.scrubbed:
-            lines.append(f"> ⚠️ PII redacted (rules: {self.scrub_rules})")
-        if self.error:
-            lines.append(f"> ❌ Error: {self.error}")
+            lines.append(f"> PII redacted (rules: {payload['scrub_rules']})")
+        if payload["error"]:
+            lines.append(f"> Error: {payload['error']}")
         return "\n".join(lines)
 
     def to_json(self, indent: int = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent, default=str)
+
+
+def _redact_value(value: Any, redactor: PIIRedactor,
+                  key: str = "") -> Any:
+    if _SECRET_FIELD.search(key):
+        return "[REDACTED SECRET]"
+    if isinstance(value, dict):
+        return {str(child_key): _redact_value(
+            child, redactor, str(child_key))
+            for child_key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(child, redactor) for child in value]
+    if isinstance(value, str):
+        cleaned, _ = redactor.redact(value)
+        return _SECRET_VALUE.sub("[REDACTED SECRET]", cleaned)
+    return value
 
 
 class TranscriptLogger:

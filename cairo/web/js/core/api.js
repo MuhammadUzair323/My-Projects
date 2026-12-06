@@ -13,11 +13,13 @@ export class RpcClient {
     return { ok: true, payload: response.result, meta: response };
   }
 
-  async tasksList(status, limit = 100) {
-    return (await this.call("tasks.list", { status, limit })).payload;
+  async tasksList(status, limit = 100, priority, query = "") {
+    return (await this.call("tasks.list", { status, limit, priority, query })).payload;
   }
-  async tasksCreate(title, priority = 2, notes = "") {
-    return (await this.call("tasks.create", { title, priority, notes })).payload;
+  async tasksCreate(title, priority = 2, notes = "", dueAt, tags = []) {
+    return (await this.call("tasks.create", {
+      title, priority, notes, due_at: dueAt, tags,
+    })).payload;
   }
   async tasksGet(id) {
     return (await this.call("tasks.get", { id })).payload;
@@ -107,11 +109,22 @@ export class RpcClient {
   async metricsGet() {
     return (await this.call("metrics.get", {})).payload;
   }
+  async metricsExport(format = "json") {
+    return (await this.call("metrics.export", { format })).payload;
+  }
   async adbList() {
     return (await this.call("adb.list", {})).payload;
   }
   async adbGet(serial) {
     return (await this.call("adb.get", { serial })).payload;
+  }
+  async adbSmsStatus() {
+    return (await this.call("adb.sms.status", {})).payload;
+  }
+  async adbSmsSend(serial, number, body, confirmed) {
+    return (await this.call("adb.sms.send", {
+      serial, number, body, confirmed,
+    })).payload;
   }
   async settingsGet() {
     return (await this.call("settings.get", {})).payload;
@@ -121,6 +134,29 @@ export class RpcClient {
   }
   async chatSend(text, sessionId) {
     return (await this.call("chat.send", { text, session_id: sessionId })).payload;
+  }
+  async chatNew(title = "") {
+    return (await this.call("chat.new", { title })).payload;
+  }
+  async chatSessions(query = "", limit = 50, offset = 0) {
+    return (await this.call("chat.sessions", { query, limit, offset })).payload;
+  }
+  async chatHistory(sessionId, limit = 100, before) {
+    return (await this.call("chat.history", {
+      session_id: sessionId, limit, before,
+    })).payload;
+  }
+  async chatDelete(sessionId) {
+    return (await this.call("chat.delete", { session_id: sessionId })).payload;
+  }
+  async chatExport(sessionId) {
+    return (await this.call("chat.export", { session_id: sessionId })).payload;
+  }
+  async offlinePending() {
+    return (await this.call("offline.pending", {})).payload;
+  }
+  async offlineResolve(id) {
+    return (await this.call("offline.resolve", { id })).payload;
   }
   async hello() {
     return (await this.call("hud.hello", {})).payload;
